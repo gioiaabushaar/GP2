@@ -1,0 +1,6 @@
+Case DF-002 | synthetic training evidence
+Disk format: raw FAT16 volume (not a physical drive capture).
+Source image SHA-256: a8a83a67cac507cefbada0c7e2b58ec353302b8942f0bad69762f0d810434e9e
+Acquisition method to reproduce: dd if=workstation.dd of=working-copy.dd bs=64k status=progress
+Memory: synthetic binary snapshot; not AVML/DumpIt compatible.
+Network: generated Ethernet/IPv4/UDP PCAP; timestamps are illustrative.

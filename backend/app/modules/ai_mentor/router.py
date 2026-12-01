@@ -49,6 +49,9 @@ async def generate_hint(question: str, context: str) -> tuple[str, str]:
 
 
 # PHASE3_ADAPTIVE_MARKER: structured, challenge-specific behavioral assistance.
+from app.modules.forensics.df003 import TITLE as DF003_TITLE, HINTS as DF003_HINTS
+from app.modules.forensics.df002 import TITLE as DF002_TITLE, HINTS as DF002_HINTS
+from app.modules.forensics.evidence import TITLE as DF001_TITLE, HINTS as DF001_HINTS
 from app.modules.ai_mentor.adaptive import choose_level, guidance, evaluate_progress, redact, unlocked_level
 from app.modules.ai_mentor.vector_store import retrieve_persistent_context
 
@@ -67,7 +70,13 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
     fallback = guidance(level, c.category, c.difficulty, data.question)
     context, retrieval_mode = await retrieve_persistent_context(c.id, data.question, w.content, settings.nexis_openai_api_key)
     answer, mode = fallback, "adaptive-rule-based"
-    if settings.nexis_openai_api_key:
+    if c.category == "Forensics" and c.title == DF001_TITLE:
+        answer, mode = DF001_HINTS[level - 1], "adaptive-forensics-curated"
+    elif c.category == "Forensics" and c.title == DF002_TITLE:
+        answer, mode = DF002_HINTS[level - 1], "adaptive-forensics-curated"
+    elif c.category == "Forensics" and c.title == DF003_TITLE:
+        answer, mode = DF003_HINTS[level - 1], "adaptive-forensics-curated"
+    elif settings.nexis_openai_api_key:
         instruction = (
             f"Student question: {data.question}\n"
             f"Hint level: {level} of 3. Difficulty: {c.difficulty}; category: {c.category}.\n"

@@ -1,0 +1,1 @@
+WS-17 is suspected of an unauthorized transfer. Find the unapproved job in the disk, correlate the process and socket in volatile evidence, then confirm the transfer in the capture. Verify the image SHA-256 against acquisition.txt. Use a copy for analysis. Flag: NEXIS{job_pid_destinationIP_first12SHA256}. Preserve uppercase job ID and use decimal PID.
