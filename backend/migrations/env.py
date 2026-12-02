@@ -12,6 +12,7 @@ from app.core import models  # noqa: F401
 # Tables that live in their own modules instead of app/core/models.py:
 from app.modules.web_labs import models as web_lab_models  # noqa: F401
 from app.modules.deployments import models as deployment_models  # noqa: F401
+from app.modules.challenges import models as challenge_models  # noqa: F401
 
 
 config = context.config
