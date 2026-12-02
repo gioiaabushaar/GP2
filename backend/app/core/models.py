@@ -58,3 +58,15 @@ class LabSession(Base):
     container_id: Mapped[str] = mapped_column(String(100), unique=True)
     status: Mapped[str] = mapped_column(String(30), default="running")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class LinuxCheckpoint(Base):
+    """UNI-02 checkpoint evidence stored on the trusted backend, not in the student home."""
+    __tablename__ = "linux_checkpoints"
+    __table_args__ = (UniqueConstraint("session_id", "stage", name="uq_linux_checkpoint_session_stage"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("lab_sessions.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(2))
+    passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    me_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
