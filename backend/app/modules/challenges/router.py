@@ -1,11 +1,12 @@
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, desc
 from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.models import Challenge, Submission, Writeup, Event, User
 from app.core.security import current_user, instructor, hash_password, verify_password
+from app.modules.challenges.models import ChallengeEvidence
 
 router = APIRouter(tags=["Sura | Challenges & Flags"])
 
@@ -101,6 +102,104 @@ def leaderboard(db: Session = Depends(get_db), user: User = Depends(instructor))
                       .group_by(User.id, User.full_name)
                       .order_by(desc("total_score"), User.full_name)).all()
     return [{"rank": i, "user_id": r.id, "full_name": r.full_name, "total_score": r.total_score, "solved_count": r.solved_count} for i, r in enumerate(rows, start=1)]
+
+
+# ---------- Screenshot evidence ----------
+# For steps that do not end in a flag, the student uploads a screenshot and an instructor reviews it.
+# Accepting it stores a successful Submission, so the points are counted exactly like a correct flag.
+
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+IMAGE_SIGNATURES = [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg")]
+
+
+def _image_type(data: bytes) -> str | None:
+    """The real image type from the file's first bytes, never from its name or the browser's claim."""
+    for magic, kind in IMAGE_SIGNATURES:
+        if data.startswith(magic):
+            return kind
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _evidence_view(e: ChallengeEvidence, student: User | None = None, challenge_title: str | None = None) -> dict:
+    data = {"id": e.id, "challenge_id": e.challenge_id, "filename": e.filename, "size_bytes": e.size_bytes,
+            "note": e.note, "status": e.status, "feedback": e.feedback, "created_at": e.created_at,
+            "reviewed_at": e.reviewed_at}
+    if student:
+        data["student"] = {"id": student.id, "full_name": student.full_name, "email": student.email}
+    if challenge_title is not None:
+        data["challenge_title"] = challenge_title
+    return data
+
+
+class EvidenceReview(BaseModel):
+    decision: Literal["accepted", "rejected"]
+    feedback: str = Field(default="", max_length=1000)
+
+
+@router.get("/evidence")
+def evidence_queue(status: Literal["pending", "accepted", "rejected"] | None = None, db: Session = Depends(get_db), user: User = Depends(instructor)):
+    q = (select(ChallengeEvidence, User, Challenge.title)
+         .join(User, User.id == ChallengeEvidence.user_id)
+         .join(Challenge, Challenge.id == ChallengeEvidence.challenge_id))
+    if status:
+        q = q.where(ChallengeEvidence.status == status)
+    rows = db.execute(q.order_by(ChallengeEvidence.id.desc()).limit(300)).all()
+    return [_evidence_view(e, student, title) for e, student, title in rows]
+
+
+@router.get("/evidence/{evidence_id}/image")
+def evidence_image(evidence_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    e = db.get(ChallengeEvidence, evidence_id)
+    if not e or (e.user_id != user.id and user.role != "instructor"):
+        raise HTTPException(404, "Screenshot not found")
+    return Response(content=e.data, media_type=e.content_type,
+                    headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+                             "Content-Disposition": "inline"})
+
+
+@router.post("/evidence/{evidence_id}/review")
+def review_evidence(evidence_id: int, data: EvidenceReview, db: Session = Depends(get_db), user: User = Depends(instructor)):
+    e = db.get(ChallengeEvidence, evidence_id)
+    if not e:
+        raise HTTPException(404, "Screenshot not found")
+    e.status, e.feedback = data.decision, data.feedback.strip()
+    e.reviewed_by, e.reviewed_at = user.id, func.now()
+    if data.decision == "accepted" and e.challenge_id not in solved_ids(db, e.user_id):
+        db.add(Submission(user_id=e.user_id, challenge_id=e.challenge_id, success=True))
+        db.add(Event(user_id=e.user_id, challenge_id=e.challenge_id, kind="evidence_accepted"))
+    db.commit()
+    db.refresh(e)
+    return _evidence_view(e)
+
+
+@router.post("/{challenge_id}/evidence", status_code=201)
+async def upload_evidence(challenge_id: int, file: UploadFile, note: str = Form(default="", max_length=1000),
+                          db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = db.get(Challenge, challenge_id)
+    if not c or not c.active:
+        raise HTTPException(404, "Challenge not found")
+    content = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "The screenshot is larger than 5 MB")
+    kind = _image_type(content)
+    if not kind:
+        raise HTTPException(415, "Only PNG, JPEG or WebP screenshots are accepted")
+    name = (file.filename or "screenshot").replace("/", "_").replace("\\", "_")[-200:]
+    e = ChallengeEvidence(user_id=user.id, challenge_id=c.id, filename=name, content_type=kind,
+                          size_bytes=len(content), data=content, note=note.strip())
+    db.add(e)
+    db.add(Event(user_id=user.id, challenge_id=c.id, kind="evidence_uploaded"))
+    db.commit()
+    db.refresh(e)
+    return _evidence_view(e)
+
+
+@router.get("/{challenge_id}/evidence")
+def my_evidence(challenge_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    q = select(ChallengeEvidence).where(ChallengeEvidence.challenge_id == challenge_id, ChallengeEvidence.user_id == user.id)
+    return [_evidence_view(e) for e in db.scalars(q.order_by(ChallengeEvidence.id.desc())).all()]
 
 
 @router.get("/{challenge_id}")

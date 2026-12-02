@@ -143,3 +143,19 @@ export type Deployment = {
 };
 
 export type Capacity = { host_ram_gb: number; reserved_gb: number; lab_memory_mb: number; max_labs: number };
+
+// ---------- Screenshot evidence ----------
+
+export type Evidence = {
+  id: number;
+  challenge_id: number;
+  filename: string;
+  size_bytes: number;
+  note: string;
+  status: "pending" | "accepted" | "rejected";
+  feedback: string;
+  created_at: string;
+  reviewed_at: string | null;
+  student?: { id: number; full_name: string; email: string };
+  challenge_title?: string;
+};

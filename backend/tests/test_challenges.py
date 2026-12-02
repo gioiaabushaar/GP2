@@ -201,3 +201,90 @@ def test_last_opened_challenge_comes_from_the_activity_log(env):
     client.get(f"/api/challenges/{a}", headers=student)
     client.get(f"/api/challenges/{b}", headers=student)
     assert client.get("/api/challenges/last-opened", headers=student).json() == {"challenge_id": b}
+
+
+# ---------- Screenshot evidence (for steps that do not end in a flag) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+def upload(client, headers, cid, data=PNG, name="result.png", note="Reached step 3"):
+    return client.post(f"/api/challenges/{cid}/evidence", headers=headers, files={"file": (name, data, "image/png")}, data={"note": note})
+
+
+def test_student_uploads_a_screenshot_and_sees_it_pending(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    r = upload(client, student, cid)
+    assert r.status_code == 201 and r.json()["status"] == "pending" and r.json()["note"] == "Reached step 3"
+    mine = client.get(f"/api/challenges/{cid}/evidence", headers=student).json()
+    assert [e["id"] for e in mine] == [r.json()["id"]]
+
+
+def test_only_images_are_accepted(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    assert upload(client, student, cid, data=b"%PDF-1.7 not an image", name="x.png").status_code == 415
+    assert upload(client, student, cid, data=JPEG, name="x.jpg").status_code == 201
+
+
+def test_screenshots_over_5_mb_are_refused(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    assert upload(client, student, cid, data=PNG + b"\x00" * (5 * 1024 * 1024)).status_code == 413
+
+
+def test_image_is_visible_to_its_owner_and_instructors_only(env):
+    client, teacher, student = env
+    other = register_student(client, "second@example.com", "Student Two")
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    eid = upload(client, student, cid).json()["id"]
+    own = client.get(f"/api/challenges/evidence/{eid}/image", headers=student)
+    assert own.status_code == 200 and own.headers["content-type"] == "image/png" and own.content == PNG
+    assert client.get(f"/api/challenges/evidence/{eid}/image", headers=teacher).status_code == 200
+    assert client.get(f"/api/challenges/evidence/{eid}/image", headers=other).status_code == 404
+
+
+def test_instructor_accepting_a_screenshot_awards_the_points_once(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    first, second = upload(client, student, cid).json()["id"], upload(client, student, cid).json()["id"]
+    queue = client.get("/api/challenges/evidence?status=pending", headers=teacher).json()
+    assert {e["id"] for e in queue} == {first, second} and queue[0]["student"]["full_name"] == "Student One"
+    r = client.post(f"/api/challenges/evidence/{first}/review", headers=teacher, json={"decision": "accepted", "feedback": "Good work"})
+    assert r.json()["status"] == "accepted"
+    client.post(f"/api/challenges/evidence/{second}/review", headers=teacher, json={"decision": "accepted"})
+    assert client.get("/api/challenges/my-score", headers=student).json()["total_score"] == 150
+    assert client.get("/api/challenges", headers=student).json()[0]["solved"] is True
+
+
+def test_rejected_screenshot_gives_feedback_and_no_points(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    eid = upload(client, student, cid).json()["id"]
+    client.post(f"/api/challenges/evidence/{eid}/review", headers=teacher, json={"decision": "rejected", "feedback": "The output is cut off"})
+    mine = client.get(f"/api/challenges/{cid}/evidence", headers=student).json()[0]
+    assert mine["status"] == "rejected" and mine["feedback"] == "The output is cut off"
+    assert client.get("/api/challenges/my-score", headers=student).json()["total_score"] == 0
+
+
+def test_students_cannot_review_or_list_all_screenshots(env):
+    client, teacher, student = env
+    cid = client.post("/api/challenges", headers=teacher, json=new_challenge()).json()["id"]
+    eid = upload(client, student, cid).json()["id"]
+    assert client.get("/api/challenges/evidence", headers=student).status_code == 403
+    assert client.post(f"/api/challenges/evidence/{eid}/review", headers=student, json={"decision": "accepted"}).status_code == 403
+
+
+def test_network_labs_script_adds_three_challenges_with_working_flags(env):
+    from scripts import add_network_labs
+
+    client, _, student = env
+    add_network_labs.main()
+    add_network_labs.main()  # running it again adds nothing
+    labs = {c["title"]: c["id"] for c in client.get("/api/challenges?category=Network", headers=student).json()}
+    assert len(labs) == 3
+    for lab in add_network_labs.LABS:
+        r = client.post(f"/api/challenges/{labs[lab['title']]}/submit", headers=student, json={"flag": lab["flag"]}).json()
+        assert r["correct"] is True

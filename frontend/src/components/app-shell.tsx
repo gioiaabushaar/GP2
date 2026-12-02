@@ -22,6 +22,7 @@ const NAV: Record<Role, NavItem[]> = {
     { href: "/instructor/insights", label: "Student Insights" },
     { href: "/instructor/deploy", label: "Deploy Labs" },
     { href: "/instructor/content", label: "Manage Challenges" },
+    { href: "/instructor/reviews", label: "Screenshot Reviews" },
     { href: "/instructor/web-exams", label: "Web Lab Exams" },
   ],
 };

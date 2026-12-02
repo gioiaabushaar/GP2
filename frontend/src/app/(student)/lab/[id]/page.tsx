@@ -8,6 +8,7 @@ import { learningPattern, parseServerDate } from "@/lib/insights";
 import type { LabSession, SubmitResult } from "@/lib/types";
 import { Countdown, formatClock, useElapsedSeconds } from "@/components/countdown";
 import { MentorChat } from "@/components/mentor-chat";
+import { EvidenceUpload } from "@/components/evidence";
 import { Badge, Button, ButtonLink, Card, ErrorText, Input, Modal, Notice, Spinner, difficultyTone } from "@/components/ui";
 
 export default function ActiveLab() {
@@ -177,6 +178,7 @@ export default function ActiveLab() {
               )}
             </div>
           </Card>
+          <EvidenceUpload challengeId={id} />
         </div>
 
         <div className="space-y-4">

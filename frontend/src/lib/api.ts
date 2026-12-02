@@ -19,6 +19,7 @@ import type {
   Course,
   Deployment,
   Capacity,
+  Evidence,
 } from "./types";
 
 const TOKEN_KEY = "nexis.token";
@@ -59,7 +60,7 @@ function errorMessage(body: unknown, status: number): string {
 
 async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body) headers.set("Content-Type", "application/json");
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json"); // FormData sets its own
   const token = auth ? tokenStore.get() : null;
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
@@ -148,4 +149,22 @@ export const api = {
   capacity: () => request<Capacity>("/api/deployments/capacity"),
   deployments: () => request<Deployment[]>("/api/deployments"),
   deploy: (data: { course_id: number; challenge_id: number; students: number }) => post<Deployment>("/api/deployments", data),
+
+  // Screenshot evidence
+  uploadEvidence: (challenge_id: number, file: File, note: string) => {
+    const body = new FormData();
+    body.append("file", file);
+    body.append("note", note);
+    return request<Evidence>(`/api/challenges/${challenge_id}/evidence`, { method: "POST", body });
+  },
+  myEvidence: (challenge_id: number) => request<Evidence[]>(`/api/challenges/${challenge_id}/evidence`),
+  evidenceQueue: (status?: string) => request<Evidence[]>(`/api/challenges/evidence${status ? `?status=${status}` : ""}`),
+  reviewEvidence: (id: number, decision: "accepted" | "rejected", feedback: string) =>
+    post<Evidence>(`/api/challenges/evidence/${id}/review`, { decision, feedback }),
+  /** The image needs the login header, so it is fetched as a blob and shown through an object URL. */
+  evidenceImage: async (id: number) => {
+    const res = await fetch(`/api/challenges/evidence/${id}/image`, { headers: { Authorization: `Bearer ${tokenStore.get()}` } });
+    if (!res.ok) throw new ApiError(res.status, "Could not load the screenshot.");
+    return URL.createObjectURL(await res.blob());
+  },
 };
