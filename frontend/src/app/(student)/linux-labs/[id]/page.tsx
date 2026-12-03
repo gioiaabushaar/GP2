@@ -1,0 +1,488 @@
+
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { tokenStore } from "@/lib/api";
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  Card,
+  ErrorText,
+  Notice,
+  PageHeader,
+  Spinner,
+  difficultyTone,
+} from "@/components/ui";
+
+type LinuxChallenge = {
+  id: number;
+  title: string;
+  difficulty: string;
+  points_proposed: number;
+  stages: string[];
+};
+
+type LabStart = {
+  session_id: number;
+  status: string;
+  expires_at: string;
+  stages: string[];
+  note: string;
+};
+
+type LabProgress = {
+  session_id: number;
+  status: string;
+  completed: string[];
+  points_proposed: number;
+  possible_points: number;
+  all_complete: boolean;
+  note: string;
+};
+
+type CheckResult = {
+  stage: string;
+  pass: boolean;
+  already_passed: boolean;
+  points_new: number;
+  note: string;
+  cleanup_pending: boolean;
+};
+
+const stageInstructions: Record<string, string> = {
+  E2: "Create a non-empty me.txt in Assignment 2/Lab2.",
+  E3: "Copy me.txt to mycopy.txt without changing its contents.",
+  E4: "Rename mycopy.txt to newcopy.txt.",
+  E5: "Remove me.txt while keeping newcopy.txt.",
+  E6: "Remove the Lab2 directory to complete the challenge.",
+};
+
+async function linuxRequest<T>(
+  path: string,
+  method: "GET" | "POST" | "DELETE" = "GET"
+): Promise<T> {
+  const token = tokenStore.get();
+
+  if (!token) {
+    throw new Error("Please log in again.");
+  }
+
+  let response: Response;
+
+  try {
+    response = await fetch(`/api/linux-labs${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error("Unable to connect to the NEXIS backend.");
+  }
+
+  if (!response.ok) {
+    let message = `Request failed (HTTP ${response.status}).`;
+
+    try {
+      const body: { detail?: string } = await response.json();
+
+      if (typeof body.detail === "string") {
+        message = body.detail;
+      }
+    } catch {
+      // Keep the HTTP error when no JSON body is available.
+    }
+
+    throw new Error(message);
+  }
+
+  return (await response.json()) as T;
+}
+
+export default function LinuxLabDetailsPage() {
+  const params = useParams<{ id: string }>();
+  const challengeId = Number(params.id);
+
+  const validId =
+    Number.isSafeInteger(challengeId) && challengeId > 0;
+
+  const storageKey = `nexis.linux.session.${challengeId}`;
+
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [lastCheck, setLastCheck] = useState<CheckResult | null>(null);
+  const [stopMessage, setStopMessage] = useState("");
+
+  useEffect(() => {
+    if (!validId) {
+      setSessionLoaded(true);
+      return;
+    }
+
+    const saved = window.sessionStorage.getItem(storageKey);
+    const savedId = saved ? Number(saved) : null;
+
+    setSessionId(
+      savedId && Number.isSafeInteger(savedId) && savedId > 0
+        ? savedId
+        : null
+    );
+
+    setSessionLoaded(true);
+  }, [storageKey, validId]);
+
+  const catalog = useQuery({
+    queryKey: ["linux-labs", "catalog"],
+    queryFn: () =>
+      linuxRequest<LinuxChallenge[]>("/catalog"),
+    enabled: validId,
+    retry: false,
+  });
+
+  const challenge = catalog.data?.find(
+    (item) => item.id === challengeId
+  );
+
+  const progress = useQuery({
+    queryKey: ["linux-labs", "progress", sessionId],
+    queryFn: () =>
+      linuxRequest<LabProgress>(`/${sessionId}/progress`),
+    enabled: sessionLoaded && sessionId !== null,
+    retry: false,
+  });
+
+  const startLab = useMutation({
+    mutationFn: () =>
+      linuxRequest<LabStart>(
+        `/start/${challengeId}`,
+        "POST"
+      ),
+    onSuccess: (data) => {
+      window.sessionStorage.setItem(
+        storageKey,
+        String(data.session_id)
+      );
+      setSessionId(data.session_id);
+      setExpiresAt(data.expires_at);
+      setLastCheck(null);
+      setStopMessage("");
+    },
+  });
+
+  const checkStage = useMutation({
+    mutationFn: (stage: string) =>
+      linuxRequest<CheckResult>(
+        `/${sessionId}/check/${stage}`,
+        "POST"
+      ),
+    onSuccess: async (result) => {
+      setLastCheck(result);
+      await progress.refetch();
+    },
+  });
+
+  const stopLab = useMutation({
+    mutationFn: () =>
+      linuxRequest<{ status: string }>(
+        `/${sessionId}`,
+        "DELETE"
+      ),
+    onSuccess: async (data) => {
+      setStopMessage(`Lab status: ${data.status}`);
+      await progress.refetch();
+    },
+  });
+
+  if (!validId) {
+    return <Notice tone="bad">Invalid challenge ID.</Notice>;
+  }
+
+  if (catalog.isPending) {
+    return <Spinner />;
+  }
+
+  if (catalog.isError) {
+    return <ErrorText error={catalog.error} />;
+  }
+
+  if (!challenge) {
+    return (
+      <Notice tone="bad">
+        Linux challenge not found in the catalog.
+      </Notice>
+    );
+  }
+
+  const completed = progress.data?.completed ?? [];
+  const status = progress.data?.status ?? "not started";
+  const running = status === "running";
+  const finished = status === "completed";
+
+  const currentPoints = progress.data?.points_proposed ?? 0;
+  const possiblePoints =
+    progress.data?.possible_points ??
+    challenge.points_proposed;
+
+  const percentage =
+    possiblePoints > 0
+      ? Math.min(100, (currentPoints / possiblePoints) * 100)
+      : 0;
+
+  const isBusy =
+    startLab.isPending ||
+    stopLab.isPending ||
+    checkStage.isPending;
+
+  return (
+    <>
+      <PageHeader
+        title={challenge.title}
+        subtitle="Linux Labs / Interactive Challenge"
+        actions={
+          <ButtonLink
+            href="/linux-labs"
+            variant="secondary"
+          >
+            Back to Linux Labs
+          </ButtonLink>
+        }
+      />
+
+      <div className="mb-6 flex flex-wrap gap-2">
+        <Badge tone={difficultyTone(challenge.difficulty)}>
+          {challenge.difficulty}
+        </Badge>
+
+        <Badge>Linux</Badge>
+
+        <Badge tone="muted">
+          {challenge.stages.length} Checkpoints
+        </Badge>
+
+        <Badge tone={finished ? "ok" : "muted"}>
+          {status}
+        </Badge>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Card title="Lab Environment">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm text-muted">
+                    Session
+                  </p>
+
+                  <p className="mt-1 font-semibold text-white">
+                    {sessionId ? `#${sessionId}` : "Not started"}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-sm text-muted">
+                    Status
+                  </p>
+
+                  <Badge
+                    tone={
+                      running ? "ok" :
+                      finished ? "ok" : "muted"
+                    }
+                  >
+                    {status}
+                  </Badge>
+                </div>
+              </div>
+
+              {expiresAt && (
+                <p className="text-sm text-muted">
+                  Session expiry:{" "}
+                  {new Date(expiresAt).toLocaleString()}
+                </p>
+              )}
+
+              {!sessionId && sessionLoaded && (
+                <Button
+                  busy={startLab.isPending}
+                  disabled={isBusy}
+                  onClick={() => startLab.mutate()}
+                >
+                  Launch Linux Lab
+                </Button>
+              )}
+
+              {sessionId && running && (
+                <Button
+                  variant="danger"
+                  busy={stopLab.isPending}
+                  disabled={isBusy}
+                  onClick={() => stopLab.mutate()}
+                >
+                  Stop Linux Lab
+                </Button>
+              )}
+
+              <ErrorText error={startLab.error} />
+              <ErrorText error={stopLab.error} />
+              <ErrorText error={progress.error} />
+
+              {stopMessage && (
+                <Notice tone="info">{stopMessage}</Notice>
+              )}
+
+              {finished && (
+                <Notice tone="ok">
+                  All Linux checkpoints completed.
+                  The lab session is finished.
+                </Notice>
+              )}
+
+              <Notice tone="info">
+                The browser terminal is not connected yet.
+                This pilot supports starting sessions,
+                checking completed filesystem exercises,
+                and viewing progress. Linux commands
+                currently require developer-controlled
+                access to the test container.
+              </Notice>
+            </div>
+          </Card>
+
+          <Card title="Challenge Checkpoints">
+            <div className="space-y-4">
+              {challenge.stages.map((stage, index) => {
+                const passed = completed.includes(stage);
+
+                return (
+                  <div
+                    key={stage}
+                    className="rounded-lg border border-line bg-panel p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-sm font-bold text-white">
+                          {index + 1}
+                        </span>
+
+                        <div>
+                          <h3 className="font-semibold text-white">
+                            {stage}
+                          </h3>
+
+                          <p className="mt-1 text-sm text-muted">
+                            {stageInstructions[stage] ??
+                              "Complete the checkpoint instructions."}
+                          </p>
+                        </div>
+                      </div>
+
+                      <Badge tone={passed ? "ok" : "muted"}>
+                        {passed ? "Passed" : "Pending"}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-4 flex justify-end">
+                      <Button
+                        variant="secondary"
+                        disabled={
+                          !running ||
+                          passed ||
+                          isBusy
+                        }
+                        busy={
+                          checkStage.isPending &&
+                          checkStage.variables === stage
+                        }
+                        onClick={() =>
+                          checkStage.mutate(stage)
+                        }
+                      >
+                        {passed ? "Completed" : `Check ${stage}`}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <ErrorText error={checkStage.error} />
+
+              {lastCheck && (
+                <Notice tone={lastCheck.pass ? "ok" : "warn"}>
+                  {lastCheck.stage}:{" "}
+                  {lastCheck.pass ? "PASS" : "NOT PASSED"}.
+                  {" "}
+                  {lastCheck.note}
+                  {lastCheck.cleanup_pending &&
+                    " Container cleanup is pending."}
+                </Notice>
+              )}
+            </div>
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          <Card title="Learning Progress">
+            <div className="space-y-4">
+              <div className="flex items-end justify-between">
+                <div>
+                  <p className="text-sm text-muted">
+                    Proposed Points
+                  </p>
+
+                  <p className="mt-1 text-3xl font-bold text-accent">
+                    {currentPoints}
+                    <span className="text-base text-muted">
+                      {" "}/ {possiblePoints}
+                    </span>
+                  </p>
+                </div>
+
+                <Badge tone={finished ? "ok" : "muted"}>
+                  {Math.round(percentage)}%
+                </Badge>
+              </div>
+
+              <div className="h-3 overflow-hidden rounded-full bg-panel">
+                <div
+                  className="h-full rounded-full bg-accent transition-all"
+                  style={{ width: `${percentage}%` }}
+                />
+              </div>
+
+              <p className="text-sm text-muted">
+                {completed.length} of{" "}
+                {challenge.stages.length} checkpoints completed
+              </p>
+
+              <Button
+                variant="secondary"
+                disabled={!sessionId || progress.isFetching}
+                busy={progress.isFetching}
+                onClick={() => progress.refetch()}
+              >
+                Refresh Progress
+              </Button>
+            </div>
+          </Card>
+
+          <Card title="Scoring Information">
+            <p className="text-sm leading-6 text-muted">
+              Linux checkpoint points are part of
+              the pilot grading system.
+              They are not yet included in the
+              official CTF leaderboard.
+            </p>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
