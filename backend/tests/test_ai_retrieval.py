@@ -30,4 +30,3 @@ def test_offline_mode_and_no_flag():
     context, mode = asyncio.run(retrieve_context("authentication", content))
     assert mode == "local-tfidf"
     assert "NEXIS{should_not_leak}" not in context
-

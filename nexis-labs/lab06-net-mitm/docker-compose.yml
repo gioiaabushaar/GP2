@@ -1,0 +1,21 @@
+# NEXIS Lab 06 — ARP Spoofing / MITM (Hard). Attacker needs L2 capabilities.
+name: nexis-lab06
+services:
+  attacker:
+    image: nexis-attacker:latest
+    networks: [labnet]
+    ports: ["7681"]
+    cap_add: [NET_RAW, NET_ADMIN]     # required for arpspoof + forwarding
+  target:
+    build: ./target
+    networks: [labnet]
+    expose: ["21"]
+    restart: unless-stopped
+  bot:
+    build: ./bot
+    networks: [labnet]
+    restart: unless-stopped
+networks:
+  labnet:
+    internal: true
+    driver_opts: { "com.docker.network.bridge.enable_icc": "true" }

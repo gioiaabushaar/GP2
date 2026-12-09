@@ -1,0 +1,18 @@
+[
+  {
+    "time": "01:05:24",
+    "rule": "SSH failure burst",
+    "source": "198.51.100.77"
+  },
+  {
+    "time": "01:06:12",
+    "rule": "Unusual outbound destination",
+    "host": "web01",
+    "destination": "203.0.113.91"
+  },
+  {
+    "time": "01:04:12",
+    "rule": "Scheduled scanner",
+    "source": "10.0.0.30"
+  }
+]

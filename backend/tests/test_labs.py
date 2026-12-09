@@ -430,3 +430,151 @@ def test_background_reaper_removes_expired_lab(env):
         session = db.get(LabSession, sid)
 
         assert session.status == "expired"
+
+def test_general_reaper_preserves_linux_lab(env):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+
+    from app.core.models import Event, User
+
+    client, headers, fake = env
+
+    expired_at = datetime.now(timezone.utc) - timedelta(
+        minutes=labs_router.LAB_TTL_MINUTES + 5
+    )
+
+    with SessionLocal() as db:
+        user = db.scalar(select(User))
+
+        general_challenge = db.scalar(
+            select(Challenge).where(
+                Challenge.image_name == "nexis-demo-lab:latest"
+            )
+        )
+
+        linux_challenge = Challenge(
+            title="Linux Isolation Test",
+            description="Verify general reaper does not remove Linux labs",
+            category="Linux",
+            difficulty="Easy",
+            points=100,
+            flag_hash="test",
+            image_name="nexis-linux-uni02:v0.1",
+        )
+
+        db.add(linux_challenge)
+        db.flush()
+
+        general_container = fake.run("nexis-demo-lab:latest")
+        linux_container = fake.run("nexis-linux-uni02:v0.1")
+
+        general_container.labels["nexis.module"] = "general"
+
+        linux_container.labels.update({
+            "nexis.module": "linux",
+            "nexis.user_id": str(user.id),
+            "nexis.challenge_id": str(linux_challenge.id),
+        })
+
+        general_session = LabSession(
+            user_id=user.id,
+            challenge_id=general_challenge.id,
+            container_id=general_container.id,
+            status="running",
+            started_at=expired_at,
+        )
+
+        linux_session = LabSession(
+            user_id=user.id,
+            challenge_id=linux_challenge.id,
+            container_id=linux_container.id,
+            status="running",
+            started_at=expired_at,
+        )
+
+        db.add_all([general_session, linux_session])
+        db.commit()
+
+        general_id = general_session.id
+        linux_id = linux_session.id
+        general_challenge_id = general_challenge.id
+        linux_challenge_id = linux_challenge.id
+
+    removed_count = labs_router._reap_once()
+
+    assert removed_count == 1
+    assert general_container.id not in fake.alive
+    assert linux_container.id in fake.alive
+
+    with SessionLocal() as db:
+        assert db.get(LabSession, general_id).status == "expired"
+        assert db.get(LabSession, linux_id).status == "running"
+
+        general_events = db.scalars(
+            select(Event).where(
+                Event.challenge_id == general_challenge_id,
+                Event.kind == "lab_expired",
+            )
+        ).all()
+
+        linux_events = db.scalars(
+            select(Event).where(
+                Event.challenge_id == linux_challenge_id,
+                Event.kind == "lab_expired",
+            )
+        ).all()
+
+        assert len(general_events) == 1
+        assert len(linux_events) == 0
+
+def test_general_stop_rejects_linux_lab(env):
+    from sqlalchemy import select
+    from app.core.models import User
+
+    client, headers, fake = env
+
+    with SessionLocal() as db:
+        user = db.scalar(select(User))
+
+        linux_challenge = Challenge(
+            title="Linux Stop Isolation Test",
+            description="Prevent general API from stopping Linux labs",
+            category="Linux",
+            difficulty="Easy",
+            points=100,
+            flag_hash="test",
+            image_name="nexis-linux-uni02:v0.1",
+        )
+        db.add(linux_challenge)
+        db.flush()
+
+        linux_container = fake.run("nexis-linux-uni02:v0.1")
+        linux_container.labels.update({
+            "nexis.module": "linux",
+            "nexis.user_id": str(user.id),
+            "nexis.challenge_id": str(linux_challenge.id),
+        })
+
+        linux_session = LabSession(
+            user_id=user.id,
+            challenge_id=linux_challenge.id,
+            container_id=linux_container.id,
+            status="running",
+        )
+        db.add(linux_session)
+        db.commit()
+        linux_session_id = linux_session.id
+
+    response = client.delete(
+        f"/api/labs/{linux_session_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+    assert linux_container.id in fake.alive
+
+    with SessionLocal() as db:
+        assert (
+            db.get(LabSession, linux_session_id).status
+            == "running"
+        )

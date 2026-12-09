@@ -1,0 +1,2 @@
+SOC case MB-26 | UTC | web01 = 10.0.0.15
+Find the external source of the successful password login, compromised user, suspicious child PID, and outbound destination. Correlate session IDs, timestamps and DNS. Scheduled internal scanning is normal. Submit NEXIS{source_user_pid_destination}. Recommend containment in your notes. All evidence is synthetic.

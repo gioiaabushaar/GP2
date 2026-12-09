@@ -1,0 +1,4 @@
+time,source,destination,port,result
+08:59,WS17,FILE01,445,allowed
+08:59,WS12,FILE01,445,allowed
+09:00,WS17,HR04,445,attempted

@@ -1,0 +1,1 @@
+Incident 02: 09:00 UTC. Identify the initial infected workstation using EDR and file events. Isolate it, block workstation SMB, stop the suspicious PID, and restore the latest verified clean backup. Keep file server and database online. Advance time twice to verify containment. All events are simulated.

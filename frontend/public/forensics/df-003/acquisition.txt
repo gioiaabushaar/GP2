@@ -1,0 +1,4 @@
+Case USB-31
+Synthetic raw MBR disk image
+Logical sector: 512 bytes
+SHA-256: 2ad906be84becfb76ca2977769b15a92073ea3fb64ab5d7813a20fedd3ecbc6d
