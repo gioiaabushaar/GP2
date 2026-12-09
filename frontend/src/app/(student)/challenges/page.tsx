@@ -49,7 +49,7 @@ export default function ChallengeLibrary() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((c) => (
             <article key={c.id} className="flex flex-col rounded-xl border border-line bg-card p-5">
-              <h2 className="font-semibold text-white">{c.title}</h2>
+              <h2 className="font-semibold text-white">{c.title}</h2>{ /^(DF|ASM|DEF)-/.test(c.title) && <div className="mt-2 mb-2 text-sm font-bold text-red-500">Author: Gioia Abu Alshaar</div> }
               <div className="mt-2 flex flex-wrap gap-2">
                 {c.solved ? <Badge tone="ok">Completed</Badge> : <Badge>New</Badge>}
                 <Badge tone={difficultyTone(c.difficulty)}>{c.difficulty}</Badge>

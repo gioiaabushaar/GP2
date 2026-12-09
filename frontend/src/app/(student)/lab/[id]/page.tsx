@@ -87,7 +87,7 @@ export default function ActiveLab() {
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">{c.title}</h1>
+          <h1 className="text-2xl font-bold text-white">{c.title}</h1>{ /^(DF|ASM|DEF)-/.test(c.title) && <div className="mt-2 mb-2 text-sm font-bold text-red-500">Author: Gioia Abu Alshaar</div> }
           <div className="mt-2 flex flex-wrap gap-2">
             <Badge tone={difficultyTone(c.difficulty)}>Difficulty: {c.difficulty}</Badge>
             <Badge tone="muted">{c.category}</Badge>
