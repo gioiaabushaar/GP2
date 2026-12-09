@@ -1,0 +1,16 @@
+# NEXIS Lab 01 — Network Recon (Easy). Student works from the attacker web terminal.
+name: nexis-lab01
+services:
+  attacker:
+    image: nexis-attacker:latest
+    networks: [labnet]
+    ports: ["7681"]            # lab manager maps this to the student's browser terminal
+    cap_drop: [ALL]
+  target:
+    build: ./target
+    networks: [labnet]
+    expose: ["21"]
+    restart: unless-stopped
+networks:
+  labnet:
+    internal: true             # no internet; isolated per student session

@@ -1,0 +1,7 @@
+name: nexis-lab03
+services:
+  lab:
+    build: .
+    ports: ["7681"]
+    networks: [labnet]
+networks: { labnet: { internal: true } }

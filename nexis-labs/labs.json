@@ -1,0 +1,12 @@
+{
+  "labs": [
+    { "slug": "lab01-net-recon",        "title": "Network Recon: Anonymous FTP", "category": "Network",              "difficulty": "Easy",   "points": 100, "flag": "NEXIS{anon_ftp_f1rst_st3p}",        "access": "attacker-terminal", "compose": "lab01-net-recon/docker-compose.yml" },
+    { "slug": "lab02-net-cleartext",    "title": "Cleartext Credentials",         "category": "Network",              "difficulty": "Medium", "points": 200, "flag": "NEXIS{cl34rt3xt_cr3ds_r3us3d}",     "access": "attacker-terminal", "compose": "lab02-net-cleartext/docker-compose.yml" },
+    { "slug": "lab05-net-pivoting",     "title": "Pivoting via SSH Tunnel",       "category": "Network",              "difficulty": "Hard",   "points": 400, "flag": "NEXIS{t4nn3l_thr0ugh_th3_jump_h0st}","access": "attacker-terminal", "compose": "lab05-net-pivoting/docker-compose.yml" },
+    { "slug": "lab06-net-mitm",         "title": "ARP Spoofing / MITM",           "category": "Network",              "difficulty": "Hard",   "points": 450, "flag": "NEXIS{arp_sp00f_mitm_capture}",      "access": "attacker-terminal", "compose": "lab06-net-mitm/docker-compose.yml", "requires": ["NET_RAW","NET_ADMIN"] },
+    { "slug": "lab03-privesc-sudo",     "title": "Sudo Misconfiguration",         "category": "Privilege Escalation", "difficulty": "Easy",   "points": 100, "flag": "NEXIS{sud0_f1nd_gtf0b1ns}",          "access": "target-terminal",   "compose": "lab03-privesc-sudo/docker-compose.yml" },
+    { "slug": "lab04-privesc-cron",     "title": "Writable Cron Job",             "category": "Privilege Escalation", "difficulty": "Medium", "points": 200, "flag": "NEXIS{wr1t4bl3_cr0n_r00t}",         "access": "target-terminal",   "compose": "lab04-privesc-cron/docker-compose.yml" },
+    { "slug": "lab07-privesc-suid-path","title": "SUID + PATH Hijacking",         "category": "Privilege Escalation", "difficulty": "Hard",   "points": 400, "flag": "NEXIS{suid_path_h1j4ck_pwn}",       "access": "target-terminal",   "compose": "lab07-privesc-suid-path/docker-compose.yml" },
+    { "slug": "lab08-privesc-chain",    "title": "Chained Escalation",            "category": "Privilege Escalation", "difficulty": "Hard",   "points": 450, "flag": "NEXIS{ch41n_h1st0ry_t4r_wildc4rd}", "access": "target-terminal",   "compose": "lab08-privesc-chain/docker-compose.yml" }
+  ]
+}

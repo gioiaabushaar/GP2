@@ -1,0 +1,15 @@
+# NEXIS Lab 02 — Cleartext Credentials (Medium).
+name: nexis-lab02
+services:
+  attacker:
+    build: ./attacker
+    networks: [labnet]
+    ports: ["7681"]
+  target:
+    build: ./target
+    networks: [labnet]
+    expose: ["22"]
+    restart: unless-stopped
+networks:
+  labnet:
+    internal: true

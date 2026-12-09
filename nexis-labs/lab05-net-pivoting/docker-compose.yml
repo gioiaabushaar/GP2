@@ -1,0 +1,20 @@
+# NEXIS Lab 05 — Pivoting (Hard). Internal target is unreachable without a tunnel via jumphost.
+name: nexis-lab05
+services:
+  attacker:
+    image: nexis-attacker:latest
+    networks: [labnet]
+    ports: ["7681"]
+  jumphost:
+    build: ./jumphost
+    networks: [labnet, mgmtnet]     # dual-homed = the pivot point
+    expose: ["22"]
+    restart: unless-stopped
+  internal:
+    build: ./internal
+    networks: [mgmtnet]             # management net only — hidden from the student
+    expose: ["8080"]
+    restart: unless-stopped
+networks:
+  labnet:    { internal: true }
+  mgmtnet:   { internal: true }
