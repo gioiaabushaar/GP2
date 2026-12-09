@@ -1,0 +1,20 @@
+[
+  {
+    "time": "08:58",
+    "host": "WS12",
+    "pid": 112,
+    "event": "approved updater"
+  },
+  {
+    "time": "08:59",
+    "host": "WS17",
+    "pid": 4812,
+    "event": "mass file rename and unusual SMB access"
+  },
+  {
+    "time": "09:00",
+    "host": "HR04",
+    "pid": 221,
+    "event": "scheduled scan"
+  }
+]

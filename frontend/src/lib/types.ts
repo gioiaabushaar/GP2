@@ -4,7 +4,7 @@ export type User = { id: number; email: string; full_name: string; role: Role };
 
 export type LoginResponse = { access_token: string; token_type: string; user: User };
 
-export const CATEGORIES = ["Web", "Network", "Forensics", "Cryptography", "Reverse Engineering"] as const;
+export const CATEGORIES = ["Web", "Network", "Forensics", "Cryptography", "Reverse Engineering", "Assembly"] as const;
 export const DIFFICULTIES = ["Easy", "Medium", "Hard"] as const;
 export type Category = (typeof CATEGORIES)[number];
 export type Difficulty = (typeof DIFFICULTIES)[number];

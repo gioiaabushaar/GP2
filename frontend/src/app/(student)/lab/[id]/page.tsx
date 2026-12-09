@@ -7,6 +7,13 @@ import { ApiError, api } from "@/lib/api";
 import { learningPattern, parseServerDate } from "@/lib/insights";
 import type { LabSession, SubmitResult } from "@/lib/types";
 import { Countdown, formatClock, useElapsedSeconds } from "@/components/countdown";
+import { DefenseRansomware } from "@/components/defense-ransomware";
+import { DefenseWorkbench } from "@/components/defense-workbench";
+import { AssemblyLicense } from "@/components/assembly-license";
+import { AssemblyWorkbench } from "@/components/assembly-workbench";
+import { ForensicPartitions } from "@/components/forensic-partitions";
+import { ForensicTransfer } from "@/components/forensic-transfer";
+import { ForensicIntegrity } from "@/components/forensic-integrity";
 import { MentorChat } from "@/components/mentor-chat";
 import { EvidenceUpload } from "@/components/evidence";
 import { Badge, Button, ButtonLink, Card, ErrorText, Input, Modal, Notice, Spinner, difficultyTone } from "@/components/ui";
@@ -58,6 +65,13 @@ export default function ActiveLab() {
   if (challenge.isPending) return <Spinner />;
   if (challenge.error) return <ErrorText error={challenge.error} />;
   const c = challenge.data;
+  const transfer = c.category === "Forensics" && c.title === "DF-002 - Operation Silent Transfer";
+  const partitions = c.category === "Forensics" && c.title === "DF-003 - The Hidden Partition";
+  const assembly = c.title.trim().startsWith("ASM-001");
+  const license = c.title.trim().startsWith("ASM-002");
+  const defense = c.title.trim().startsWith("DEF-001");
+  const ransomware = c.title.trim().startsWith("DEF-002");
+  const fileBased = ransomware || defense || license || assembly || partitions || transfer || (c.category === "Forensics" && c.title === "DF-001 - Evidence Integrity");
 
   // The server says when the lab is removed (start time + the lab lifetime it is configured with).
   const endsAt = mine ? parseServerDate(mine.expires_at).getTime() : null;
@@ -81,7 +95,7 @@ export default function ActiveLab() {
             {solved && <Badge tone="ok">Solved</Badge>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        {!fileBased && <div className="flex flex-wrap items-center gap-3">
           <Countdown endsAt={endsAt} />
           {mine ? (
             <>
@@ -97,10 +111,10 @@ export default function ActiveLab() {
               Launch Isolated Lab
             </Button>
           )}
-        </div>
+        </div>}
       </div>
 
-      {otherRunning && (
+      {!fileBased && otherRunning && (
         <div className="mb-4">
           <Notice tone="warn">
             You already have a lab running for another challenge. Only one lab can run at a time.{" "}
@@ -110,7 +124,7 @@ export default function ActiveLab() {
           </Notice>
         </div>
       )}
-      {labError && (
+      {!fileBased && labError && (
         <div className="mb-4">
           {dockerOff ? (
             <Notice tone="warn">
@@ -125,18 +139,18 @@ export default function ActiveLab() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <Card title="Environment Status">
+          {fileBased ? (ransomware ? <DefenseRansomware /> : defense ? <DefenseWorkbench /> : license ? <AssemblyLicense /> : assembly ? <AssemblyWorkbench /> : partitions ? <ForensicPartitions /> : transfer ? <ForensicTransfer /> : <ForensicIntegrity />) : <Card title="Environment Status">
             <dl className="grid gap-1 text-sm sm:grid-cols-2">
               <Row label="Status">
                 {mine ? <Badge tone="ok">Running</Badge> : <Badge tone="bad">Not Running</Badge>}
               </Row>
-              <Row label="Session">{mine ? `#${mine.id}` : "—"}</Row>
-              <Row label="Container ID">{restart.data?.container_id ?? start.data?.container_id ?? (mine ? "shown at launch" : "—")}</Row>
-              <Row label="Start time">{start.data ? `${start.data.provision_seconds}s` : "—"}</Row>
+              <Row label="Session">{mine ? `#${mine.id}` : "├óΓé¼ΓÇ¥"}</Row>
+              <Row label="Container ID">{restart.data?.container_id ?? start.data?.container_id ?? (mine ? "shown at launch" : "├óΓé¼ΓÇ¥")}</Row>
+              <Row label="Start time">{start.data ? `${start.data.provision_seconds}s` : "├óΓé¼ΓÇ¥"}</Row>
               <Row label="Network">Isolated (no network access)</Row>
               <Row label="Resources">0.5 CPU / 128 MB RAM</Row>
             </dl>
-          </Card>
+          </Card>}
 
           <div className="overflow-hidden rounded-xl border border-line">
             <div className="flex items-center gap-2 border-b border-black/10 bg-[#e8ebf0] px-4 py-2 font-mono text-xs text-[#4b5565]">
@@ -149,7 +163,7 @@ export default function ActiveLab() {
               <h2 className="text-lg font-bold">Challenge brief</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{c.description}</p>
               <p className="mt-4 text-xs text-[#6b7280]">
-                The lab target opens here once the lab engine exposes a web service for this challenge.
+                {fileBased ? "File-based investigation ├óΓé¼ΓÇ¥ no container required." : "The lab target opens here once the lab engine exposes a web service for this challenge."}
               </p>
             </div>
           </div>
