@@ -1,0 +1,3 @@
+source,destination,port,action
+workstations,FILE01,445,allow
+DB01,FILE01,443,allow

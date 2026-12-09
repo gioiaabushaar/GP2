@@ -49,6 +49,8 @@ async def generate_hint(question: str, context: str) -> tuple[str, str]:
 
 
 # PHASE3_ADAPTIVE_MARKER: structured, challenge-specific behavioral assistance.
+from app.modules.assembly.asm002 import TITLE as ASM002_TITLE, HINTS as ASM002_HINTS
+from app.modules.assembly.asm001 import TITLE as ASM001_TITLE, HINTS as ASM001_HINTS
 from app.modules.forensics.df003 import TITLE as DF003_TITLE, HINTS as DF003_HINTS
 from app.modules.forensics.df002 import TITLE as DF002_TITLE, HINTS as DF002_HINTS
 from app.modules.forensics.evidence import TITLE as DF001_TITLE, HINTS as DF001_HINTS
@@ -76,6 +78,10 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
         answer, mode = DF002_HINTS[level - 1], "adaptive-forensics-curated"
     elif c.category == "Forensics" and c.title == DF003_TITLE:
         answer, mode = DF003_HINTS[level - 1], "adaptive-forensics-curated"
+    elif c.category == "Assembly" and c.title == ASM002_TITLE:
+        answer, mode = ASM002_HINTS[level - 1], "adaptive-assembly-curated"
+    elif c.category == "Assembly" and c.title == ASM001_TITLE:
+        answer, mode = ASM001_HINTS[level - 1], "adaptive-assembly-curated"
     elif settings.nexis_openai_api_key:
         instruction = (
             f"Student question: {data.question}\n"

@@ -10,7 +10,7 @@ from app.core.security import current_user, instructor, hash_password, verify_pa
 router = APIRouter(tags=["Sura | Challenges & Flags"])
 
 # Fixed lists so every challenge is classified the same way (FR3 / FR11).
-Category = Literal["Web", "Network", "Forensics", "Cryptography", "Reverse Engineering"]
+Category = Literal["Web", "Network", "Forensics", "Cryptography", "Reverse Engineering", "Assembly"]
 Difficulty = Literal["Easy", "Medium", "Hard"]
 DEFAULT_POINTS = {"Easy": 100, "Medium": 200, "Hard": 300}
 FLAG_FORMAT = r"^NEXIS\{[^{}\s]{3,200}\}$"  # e.g. NEXIS{caesar_shift_3}

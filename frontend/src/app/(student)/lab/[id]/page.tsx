@@ -7,6 +7,10 @@ import { ApiError, api } from "@/lib/api";
 import { learningPattern, parseServerDate } from "@/lib/insights";
 import type { LabSession, SubmitResult } from "@/lib/types";
 import { Countdown, formatClock, useElapsedSeconds } from "@/components/countdown";
+import { DefenseRansomware } from "@/components/defense-ransomware";
+import { DefenseWorkbench } from "@/components/defense-workbench";
+import { AssemblyLicense } from "@/components/assembly-license";
+import { AssemblyWorkbench } from "@/components/assembly-workbench";
 import { ForensicPartitions } from "@/components/forensic-partitions";
 import { ForensicTransfer } from "@/components/forensic-transfer";
 import { ForensicIntegrity } from "@/components/forensic-integrity";
@@ -62,7 +66,11 @@ export default function ActiveLab() {
   const c = challenge.data;
   const transfer = c.category === "Forensics" && c.title === "DF-002 - Operation Silent Transfer";
   const partitions = c.category === "Forensics" && c.title === "DF-003 - The Hidden Partition";
-  const fileBased = partitions || transfer || (c.category === "Forensics" && c.title === "DF-001 - Evidence Integrity");
+  const assembly = c.title.trim().startsWith("ASM-001");
+  const license = c.title.trim().startsWith("ASM-002");
+  const defense = c.title.trim().startsWith("DEF-001");
+  const ransomware = c.title.trim().startsWith("DEF-002");
+  const fileBased = ransomware || defense || license || assembly || partitions || transfer || (c.category === "Forensics" && c.title === "DF-001 - Evidence Integrity");
 
   // The server says when the lab is removed (start time + the lab lifetime it is configured with).
   const endsAt = mine ? parseServerDate(mine.expires_at).getTime() : null;
@@ -130,14 +138,14 @@ export default function ActiveLab() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          {fileBased ? (partitions ? <ForensicPartitions /> : transfer ? <ForensicTransfer /> : <ForensicIntegrity />) : <Card title="Environment Status">
+          {fileBased ? (ransomware ? <DefenseRansomware /> : defense ? <DefenseWorkbench /> : license ? <AssemblyLicense /> : assembly ? <AssemblyWorkbench /> : partitions ? <ForensicPartitions /> : transfer ? <ForensicTransfer /> : <ForensicIntegrity />) : <Card title="Environment Status">
             <dl className="grid gap-1 text-sm sm:grid-cols-2">
               <Row label="Status">
                 {mine ? <Badge tone="ok">Running</Badge> : <Badge tone="bad">Not Running</Badge>}
               </Row>
-              <Row label="Session">{mine ? `#${mine.id}` : "—"}</Row>
-              <Row label="Container ID">{restart.data?.container_id ?? start.data?.container_id ?? (mine ? "shown at launch" : "—")}</Row>
-              <Row label="Start time">{start.data ? `${start.data.provision_seconds}s` : "—"}</Row>
+              <Row label="Session">{mine ? `#${mine.id}` : "â€”"}</Row>
+              <Row label="Container ID">{restart.data?.container_id ?? start.data?.container_id ?? (mine ? "shown at launch" : "â€”")}</Row>
+              <Row label="Start time">{start.data ? `${start.data.provision_seconds}s` : "â€”"}</Row>
               <Row label="Network">Isolated (no network access)</Row>
               <Row label="Resources">0.5 CPU / 128 MB RAM</Row>
             </dl>
@@ -154,7 +162,7 @@ export default function ActiveLab() {
               <h2 className="text-lg font-bold">Challenge brief</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{c.description}</p>
               <p className="mt-4 text-xs text-[#6b7280]">
-                {fileBased ? "File-based investigation — no container required." : "The lab target opens here once the lab engine exposes a web service for this challenge."}
+                {fileBased ? "File-based investigation â€” no container required." : "The lab target opens here once the lab engine exposes a web service for this challenge."}
               </p>
             </div>
           </div>

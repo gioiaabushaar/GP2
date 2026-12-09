@@ -1,0 +1,4 @@
+id,time,verified,integrity
+BK01,06:00,true,clean
+BK02,08:59,false,unknown
+BK03,08:45,true,clean
