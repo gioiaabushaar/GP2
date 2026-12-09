@@ -109,4 +109,3 @@ async def retrieve_context(question: str, content: str, api_key: str = "", top_k
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
             mode = "local-tfidf-fallback"
     return scrub(" ".join(chosen)[:1100]), mode
-
