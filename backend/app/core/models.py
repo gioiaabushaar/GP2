@@ -66,3 +66,9 @@ class LabSession(Base):
     container_id: Mapped[str] = mapped_column(String(100), unique=True)
     status: Mapped[str] = mapped_column(String(30), default="running")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+    # JWT ID (jti) of a token that has been logged out / revoked.
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

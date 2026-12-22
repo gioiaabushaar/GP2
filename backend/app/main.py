@@ -12,7 +12,10 @@ from app.modules.analytics.router import router as analytics
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)  # MVP only; use Alembic migrations for later schema changes
+    # Schema is managed by Alembic (`alembic upgrade head`). Auto-create is
+    # opt-in for local dev only, via NEXIS_AUTO_CREATE=true.
+    if settings.nexis_auto_create:
+        Base.metadata.create_all(bind=engine)
     yield
 
 app = FastAPI(title="NEXIS | Cybersecurity Learning Backend", version="0.1.0", lifespan=lifespan)
