@@ -57,6 +57,14 @@ from app.modules.forensics.evidence import TITLE as DF001_TITLE, HINTS as DF001_
 from app.modules.ai_mentor.adaptive import choose_level, guidance, evaluate_progress, redact, unlocked_level
 from app.modules.ai_mentor.vector_store import retrieve_persistent_context
 
+# GIOIA_SCOPED_KB
+from app.modules.defense.def001 import TITLE as DEF001_TITLE
+from app.modules.defense.def002 import TITLE as DEF002_TITLE
+
+DEF001_HINTS = ("Start with the authentication timeline.", "Correlate login sessions with process relationships.", "Compare DNS observations with outbound firewall evidence.")
+DEF002_HINTS = ("Identify the affected endpoint using incident evidence.", "Prioritize containment while preserving critical services.", "Verify recovery readiness and backup integrity before restoration.")
+GIOIA_CODES = {DF001_TITLE: "DF-001", DF002_TITLE: "DF-002", DF003_TITLE: "DF-003", ASM001_TITLE: "ASM-001", ASM002_TITLE: "ASM-002", DEF001_TITLE: "DEF-001", DEF002_TITLE: "DEF-002"}
+
 @router.post("/hint")
 async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = db.get(Challenge, data.challenge_id)
@@ -70,7 +78,9 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
     previous_hints = sum(e.kind == "hint_requested" for e in events)
     level = choose_level(len(submissions), previous_hints, data.hint_level)
     fallback = guidance(level, c.category, c.difficulty, data.question)
-    context, retrieval_mode = await retrieve_persistent_context(c.id, data.question, w.content, settings.nexis_openai_api_key)
+    code = GIOIA_CODES.get(c.title, "")
+    # For these seven labs, index only reviewed conceptual material, not full solutions.
+    context, retrieval_mode = await retrieve_persistent_context(c.id, data.question, "" if code else w.content, settings.nexis_openai_api_key, challenge_code=code)
     answer, mode = fallback, "adaptive-rule-based"
     if c.category == "Forensics" and c.title == DF001_TITLE:
         answer, mode = DF001_HINTS[level - 1], "adaptive-forensics-curated"
@@ -82,6 +92,10 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
         answer, mode = ASM002_HINTS[level - 1], "adaptive-assembly-curated"
     elif c.category == "Assembly" and c.title == ASM001_TITLE:
         answer, mode = ASM001_HINTS[level - 1], "adaptive-assembly-curated"
+    elif c.title == DEF001_TITLE:
+        answer, mode = DEF001_HINTS[level - 1], "adaptive-defense-curated"
+    elif c.title == DEF002_TITLE:
+        answer, mode = DEF002_HINTS[level - 1], "adaptive-defense-curated"
     elif settings.nexis_openai_api_key:
         instruction = (
             f"Student question: {data.question}\n"

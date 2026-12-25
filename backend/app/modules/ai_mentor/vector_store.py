@@ -39,21 +39,28 @@ def _db(path: str | Path | None = None) -> sqlite3.Connection:
     return connection
 
 
-def _source_documents(writeup: str) -> list[tuple[str, str]]:
+def _source_documents(writeup: str, challenge_code: str = "") -> list[tuple[str, str]]:
     result = [("challenge-writeup", scrub(writeup))]
     if DOCS_DIR.is_dir():
         for doc in sorted(DOCS_DIR.glob("*.md")):
+            if doc.name.startswith(("DF-", "ASM-", "DEF-")) and doc.stem != challenge_code:
+                continue
             result.append((f"knowledge-base/{doc.name}", scrub(doc.read_text(encoding="utf-8"))))
     return result
 
 
-def build_index(challenge_id: int, writeup: str, *, path: str | Path | None = None) -> int:
+def build_index(challenge_id: int, writeup: str, *, challenge_code: str = "", path: str | Path | None = None) -> int:
     """Incrementally persist safe text chunks, retaining valid cached embeddings."""
     if challenge_id <= 0:
         raise ValueError("challenge_id must be positive")
     total = 0
     with _db(path) as con:
-        for source, content in _source_documents(writeup):
+        documents = _source_documents(writeup, challenge_code)
+        active = {source for source, _ in documents}
+        for (source,) in con.execute("SELECT DISTINCT source FROM knowledge_chunks WHERE challenge_id=?", (challenge_id,)).fetchall():
+            if source not in active:
+                con.execute("DELETE FROM knowledge_chunks WHERE challenge_id=? AND source=?", (challenge_id, source))
+        for source, content in documents:
             content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
             parts = chunks_from_writeup(content)
             existing = con.execute(
@@ -104,10 +111,10 @@ async def _embed(texts: list[str], api_key: str) -> list[list[float]]:
 
 async def retrieve_persistent_context(
     challenge_id: int, question: str, writeup: str, api_key: str = "", *,
-    top_k: int = 3, path: str | Path | None = None,
+    top_k: int = 3, path: str | Path | None = None, challenge_code: str = "",
 ) -> tuple[str, str]:
     """Index challenge-scoped content; search using cached vectors or local TF-IDF."""
-    build_index(challenge_id, writeup, path=path)
+    build_index(challenge_id, writeup, path=path, challenge_code=challenge_code)
     rows = list_chunks(challenge_id, path=path)
     if not rows:
         return "Review the relevant challenge concepts.", "no-content"
