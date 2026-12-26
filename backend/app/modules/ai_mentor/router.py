@@ -8,6 +8,7 @@ from app.core.db import get_db
 from app.core.models import Challenge, Writeup, User, Event, Submission
 from app.core.security import current_user
 from app.core.config import settings
+from app.modules.ai_mentor.local_mentor import local_reply
 from app.modules.ai_mentor.vector_store import retrieve_persistent_context
 from app.modules.ai_mentor.retrieval import retrieve_context
 
@@ -76,11 +77,14 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
     submissions = db.scalars(select(Submission).where(Submission.user_id == user.id, Submission.challenge_id == c.id)).all()
     events = db.scalars(select(Event).where(Event.user_id == user.id, Event.challenge_id == c.id)).all()
     previous_hints = sum(e.kind == "hint_requested" for e in events)
-    level = choose_level(len(submissions), previous_hints, data.hint_level)
+    level = choose_level(len(submissions), 0, data.hint_level)
     fallback = guidance(level, c.category, c.difficulty, data.question)
     code = GIOIA_CODES.get(c.title, "")
     # For these seven labs, index only reviewed conceptual material, not full solutions.
-    context, retrieval_mode = await retrieve_persistent_context(c.id, data.question, "" if code else w.content, settings.nexis_openai_api_key, challenge_code=code)
+    if code:
+        context, retrieval_mode = "", "reviewed-challenge-document"
+    else:
+        context, retrieval_mode = await retrieve_persistent_context(c.id, data.question, w.content, settings.nexis_openai_api_key, challenge_code=code)
     answer, mode = fallback, "adaptive-rule-based"
     if c.category == "Forensics" and c.title == DF001_TITLE:
         answer, mode = DF001_HINTS[level - 1], "adaptive-forensics-curated"
@@ -108,10 +112,16 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
         candidate, generation_mode = await generate_hint(instruction, context)
         if generation_mode == "openai-rag":
             answer, mode = redact(candidate), "adaptive-openai-rag"
-    db.add(Event(user_id=user.id, challenge_id=c.id, kind="hint_requested"))
-    db.commit()
+    if code:
+        answer, mode, counted = await local_reply(code, data.question, level, answer)
+        retrieval_mode = "reviewed-challenge-document"
+    else:
+        counted = True
+    if counted:
+        db.add(Event(user_id=user.id, challenge_id=c.id, kind="hint_requested"))
+        db.commit()
     return {"challenge_id": c.id, "hint": answer, "hint_level": level,
-            "max_unlocked_level": unlocked_level(len(submissions), previous_hints),
+            "max_unlocked_level": unlocked_level(len(submissions), 0),
             "attempts": len(submissions), "previous_hints": previous_hints,
             "source": w.source, "mode": mode, "retrieval_mode": retrieval_mode}
 
