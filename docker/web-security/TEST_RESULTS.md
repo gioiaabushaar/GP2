@@ -133,6 +133,40 @@ CapAmb: 0000000000000000
 
 **Interpretation:** `HostConfig.CapDrop=["ALL"]` is a configured restriction. The `/proc/self/status` checks show the capabilities of the specific process executed by `docker exec` at test time. They do not constitute a complete audit of every process or kernel isolation mechanism.
 
+### 3.2 Manual container lifecycle and cleanup test
+
+**Test date:** 2026-11-21. **Environment:** Windows PowerShell, Docker Desktop, single host. **Purpose:** Verify manual container creation, running state, stopping, removal, and limited post-removal checks without touching shared NEXIS Backend files.
+
+The temporary test container was named `nexis-lifecycle-test` and used the existing image `nexis-web-security:v1`. It was started with `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--memory=128m`, `--cpus=0.5`, `--pids-limit=64`, and `--tmpfs /tmp`. These flags were supplied to `docker run`; a separate `docker inspect` capture of this temporary container was **not** included in the evidence.
+
+| ID | Manual lifecycle step | Observed evidence | Assessment |
+|---|---|---|---|
+| L01 | Create container | `docker run -d` returned container ID `650467434e30fa01ff162ac69b7cb075cadbf17e0e15a1c73e6d7080c759a511` | **PASS — container created** |
+| L02 | Verify running state | `docker ps` reported `nexis-lifecycle-test` as `Up 45 seconds` | **PASS — running state observed** |
+| L03 | Request stop and inspect exit state | `docker stop nexis-lifecycle-test` returned the container name; `docker ps -a` subsequently reported `Exited (137)` | **PASS — container stopped; WARNING — exit code 137** |
+| L04 | Remove stopped container | The later `docker ps -a --filter "name=nexis-lifecycle-test"` returned no container row | **PASS — no matching container remained** |
+| L05 | Inspect dangling Docker volumes | `docker volume ls --filter "dangling=true"` returned headers only | **PASS — no dangling volumes were reported at the time of inspection** |
+
+**Exit code interpretation:** `137` corresponds to a process terminated by signal 9 (`SIGKILL`) in the usual Unix exit-status convention. The evidence does **not** establish why SIGKILL occurred. Expiration of Docker's stop grace period is a plausible explanation, but it was not independently confirmed with signal logs, event tracing, or an out-of-memory check. Graceful handling of `SIGTERM` was not demonstrated. **Next diagnostic run:** Before removing the stopped test container, record `docker inspect nexis-lifecycle-test --format "OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}"`. `OOMKilled=true` indicates Docker recorded an out-of-memory kill; `OOMKilled=false` does not, by itself, confirm that the stop grace period expired. No result from this diagnostic has been collected yet.
+
+**What this test confirms:** A manually created, network-disabled test container could be started, observed running, stopped, and later confirmed absent. At the time of the final check, Docker reported no dangling volumes. This is a **manual lifecycle test only**, not proof of automated cleanup, per-session ownership, or absence of all residual resources. The test did not create a dedicated session network or named volume, and did not inspect all Docker resource types.
+
+**Not tested:** Time-based expiry, background cleanup jobs, automatic container or network teardown, API-driven session lifecycle, verified graceful shutdown, authenticated ownership, or integration with a Backend session manager.
+
+**Reproduction commands (run one at a time in PowerShell; the test name must be unused):**
+
+```powershell
+docker run -d --name nexis-lifecycle-test --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=128m --cpus=0.5 --pids-limit=64 --tmpfs /tmp nexis-web-security:v1
+docker ps --filter "name=nexis-lifecycle-test" --format "table {{.Names}}\t{{.Status}}"
+docker stop nexis-lifecycle-test
+docker ps -a --filter "name=nexis-lifecycle-test" --format "table {{.Names}}\t{{.Status}}"
+# Capture OOM flag and exit code before removal (future rerun; not collected in the original test)
+docker inspect nexis-lifecycle-test --format "OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}"
+docker rm nexis-lifecycle-test
+docker ps -a --filter "name=nexis-lifecycle-test"
+docker volume ls --filter "dangling=true"
+```
+
 ## 4. Limitations and security interpretation
 
 1. **Local-only environment:** All tests ran on one computer using Windows PowerShell and Docker Desktop. Host-facing endpoints were bound to `127.0.0.1` only; access from another computer was not tested.
@@ -143,7 +177,7 @@ CapAmb: 0000000000000000
 6. **Upstream trust boundary:** `NEXIS_UPSTREAM_HOST` is supplied at container creation. In a deployed system, only trusted backend logic should derive it from session ownership or metadata; it must not come from untrusted student requests.
 7. **Shared demo flag:** Both sessions received `NEXIS{web_recon_basics}`. The flag is hardcoded and identical by design for this connectivity demonstration. It is unsuitable for graded assessment, independent student scoring, or anti-cheating enforcement.
 8. **Configuration vs runtime:** `HostConfig` records the requested restrictions. The capability checks show only the capability sets of the checked process. Neither alone establishes holistic security.
-9. **Remaining tests:** The `Internal` flag for `nexis-session-a`, non-`GET` HTTP method filtering on v2, lifecycle cleanup, authenticated session ownership, and individual flag validation remain unverified. Path handling on v2 was tested for the five requests in Section 2.1.
+9. **Remaining tests:** The `Internal` flag for `nexis-session-a`, non-`GET` HTTP method filtering on v2, **automated** lifecycle cleanup, verified graceful shutdown, authenticated session ownership, and individual flag validation remain unverified. Manual container lifecycle checks are recorded in Section 3.2. Path handling on v2 was tested for the five requests in Section 2.1.
 
 ## 5. Conclusion and status
 
@@ -161,7 +195,10 @@ Both v2 proxies returned the demo flag over HTTP from localhost (T01, T07). Cros
 - [ ] Independently confirm `docker network inspect nexis-session-a --format '{{.Internal}}'`.
 - [x] Observe canonical and variant-path handling on the final v2 A2 proxy, evidence: T08–T12 and proxy logs.
 - [ ] Re-test rejected non-`GET` HTTP methods on the final v2 proxies.
-- [ ] Integrate and test backend-controlled authentication, authorization, lifecycle cleanup, and individual flag validation.
+- [x] Perform manual create, run, stop, removal, and dangling-volume checks on a temporary network-disabled container; record `Exited (137)` as a warning (Section 3.2).
+- [ ] Verify graceful `SIGTERM` shutdown and determine the reason for exit code `137`.
+- [ ] Implement and test automated, time-based lifecycle cleanup with the agreed Backend session API.
+- [ ] Integrate and test backend-controlled authentication, authorization, and individual flag validation.
 - [ ] Evaluate production-grade proxy and deployment hardening before use beyond the local demo.
 
-**Git status:** This report documents tests only. No commit or push is claimed or performed.
+**Git note:** The earlier Web Security prototype was committed as `8651b5c` and merged into `main` through PR #5. The manual lifecycle findings in Section 3.2 are a later, documentation-only update to this report.
