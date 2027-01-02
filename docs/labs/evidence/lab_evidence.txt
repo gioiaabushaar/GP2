@@ -1,0 +1,21 @@
+System: Windows-10-10.0.19045-SP0, Python 3.12.0, Docker 29.9.3
+PASS  Start without signing in: HTTP 401 expected
+PASS  FR1 general, 20 starts: first 1.89 s, longest 1.89 s
+PASS  FR2 general, two students: separate containers, interfaces ['lo', 'lo']
+PASS  general second lab, same student: HTTP 409 expected
+PASS  general stop by another student: HTTP 404 expected
+PASS  general limits: read-only=True cap_drop=['ALL'] security=['no-new-privileges:true'] memory=134217728 nano_cpus=500000000 pids=64 user=10001:10001
+PASS  general write as root: touch: /etc/test: Read-only file system
+PASS  FR2 general removed on stop: both containers gone
+PASS  FR1 Linux, 20 starts: first 0.64 s, longest 1.06 s
+PASS  FR2 Linux, two students: separate containers, interfaces ['lo', 'lo']
+PASS  Linux second lab, same student: HTTP 409 expected
+PASS  Linux stop by another student: HTTP 404 expected
+PASS  Linux limits: read-only=True cap_drop=['ALL'] security=['no-new-privileges:true'] memory=268435456 nano_cpus=500000000 pids=64 user=10001:10001
+PASS  Linux write as root: touch: cannot touch '/etc/test': Read-only file system
+PASS  FR2 Linux removed on stop: both containers gone
+INFO  FR2 known gap: flag accepted=True, container still running=True
+...   waiting up to 80 s for automatic cleanup, start time moved back 61 minutes
+PASS  FR2 general expiry: status expired, container gone=True
+PASS  FR2 Linux expiry: status expired, container gone=True
+RESULT: ALL PASSED
