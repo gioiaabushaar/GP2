@@ -44,6 +44,10 @@ def collect_snapshot(home):
             return True
         except FileNotFoundError:
             return False
+        except OSError as exc:  # e.g. the student removed group access with chmod
+            invalid.append(str(path))
+            diagnostics.append({"path": path.name, "reason": type(exc).__name__, "errno": exc.errno})
+            return False
 
     def file_info(path, parents_ok):
         info = {"exists": False, "sha256": None, "size": None}

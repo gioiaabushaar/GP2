@@ -1,7 +1,7 @@
 """UNI-02 Linux lab lifecycle API (local integration prototype).
 
-No arbitrary command execution endpoint is exposed by this router.
-A separately reviewed authenticated terminal broker is the next component.
+These routes never run a student-supplied command. Interactive commands go only through
+the authenticated WebSocket in terminal.py, inside the student's own container.
 """
 
 from datetime import timedelta
@@ -14,9 +14,11 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.models import Challenge, Event, LabSession, LinuxCheckpoint, User
 from app.core.security import current_user
-from . import grader, service
+from app.modules.labs.slots import start_slot
+from . import grader, service, terminal
 
 router = APIRouter(tags=["Hussam | Linux Labs (Pilot)"])
+router.include_router(terminal.router)
 Stage = Literal["E2", "E3", "E4", "E5", "E6"]
 
 
@@ -42,6 +44,10 @@ def _active(db: Session, session: LabSession, client):
     return service.fetch_container(client, session)
 
 
+def _expires_at(session: LabSession) -> str:
+    return (service.aware(session.started_at) + timedelta(minutes=service.TTL_MINUTES)).isoformat()
+
+
 def _records(db: Session, session_id: int) -> dict:
     rows = db.scalars(select(LinuxCheckpoint).where(LinuxCheckpoint.session_id == session_id)).all()
     return {row.stage: {"pass": row.passed, "me_sha256": row.me_sha256} for row in rows}
@@ -57,6 +63,21 @@ def catalog(db: Session = Depends(get_db), user: User = Depends(current_user)):
              "points_proposed": c.points, "stages": list(grader.STAGES)} for c in challenges]
 
 
+@router.get("/active")
+def active(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The student's running Linux lab, so a closed tab or another browser can resume it."""
+    session = db.scalar(
+        select(LabSession).join(Challenge, LabSession.challenge_id == Challenge.id)
+        .where(LabSession.user_id == user.id, LabSession.status == "running",
+               Challenge.image_name == service.IMAGE, Challenge.category == "Linux")
+        .order_by(LabSession.id.desc()).limit(1)
+    )
+    if session is None or service.expired(session):
+        return None
+    return {"session_id": session.id, "challenge_id": session.challenge_id,
+            "expires_at": _expires_at(session)}
+
+
 @router.post("/start/{challenge_id}", status_code=201)
 def start(challenge_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     challenge = db.get(Challenge, challenge_id)
@@ -64,28 +85,24 @@ def start(challenge_id: int, db: Session = Depends(get_db), user: User = Depends
         raise HTTPException(404, "Approved Linux challenge not found")
     client = service.docker_client()
     service.cleanup_expired(db, client)
-    running = db.scalar(select(LabSession).where(
-        LabSession.user_id == user.id, LabSession.status == "running"
-    ))
-    if running:
-        raise HTTPException(409, f"You already have an active lab session: {running.id}")
-    container = service.create_container(client, user.id, challenge_id)
-    try:
-        session = LabSession(user_id=user.id, challenge_id=challenge_id,
-                             container_id=container.id, status="running")
-        db.add(session)
-        db.add(Event(user_id=user.id, challenge_id=challenge_id, kind="linux_lab_started"))
-        db.commit()
-        db.refresh(session)
-    except Exception:
+    with start_slot(db, user.id):
+        container = service.create_container(client, user.id, challenge_id)
         try:
-            container.remove(force=True)
+            session = LabSession(user_id=user.id, challenge_id=challenge_id,
+                                 container_id=container.id, status="running")
+            db.add(session)
+            db.add(Event(user_id=user.id, challenge_id=challenge_id, kind="linux_lab_started"))
+            db.commit()
+            db.refresh(session)
         except Exception:
-            service.log.exception("Orphaned Linux container after DB failure")
-        raise
+            try:
+                container.remove(force=True)
+            except Exception:
+                service.log.exception("Orphaned Linux container after DB failure")
+            raise
     return {"session_id": session.id, "status": session.status,
-            "expires_at": (service.aware(session.started_at) + timedelta(minutes=service.TTL_MINUTES)).isoformat(),
-            "stages": list(grader.STAGES), "note": "Local sandbox pilot; web terminal not yet connected"}
+            "expires_at": _expires_at(session),
+            "stages": list(grader.STAGES), "note": "Local sandbox pilot"}
 
 
 @router.post("/{session_id}/check/{stage}")

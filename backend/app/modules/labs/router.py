@@ -13,6 +13,7 @@ from app.core.db import get_db, SessionLocal
 from app.core.models import Challenge, LabSession, Event, User
 from app.core.security import current_user
 from app.core.config import settings
+from app.modules.labs.slots import start_slot
 
 
 log = logging.getLogger("nexis.labs")
@@ -193,98 +194,86 @@ def start(
     # Clean up expired general labs before starting a new one.
     reap_expired(db, client)
 
-    # Preserve the existing one-active-session-per-user policy.
-    existing = db.scalar(
-        select(LabSession).where(
-            LabSession.user_id == user.id,
-            LabSession.status == "running"
-        )
-    )
+    # One active lab per student, and never more labs than the host can hold.
+    with start_slot(db, user.id):
+        started = time.monotonic()
 
-    if existing:
-        raise HTTPException(
-            409,
-            f"Lab session already running: {existing.id}. "
-            "Stop it before starting another."
-        )
+        try:
+            container = client.containers.run(
+                challenge.image_name,
+                detach=True,
+                network_disabled=True,
+                read_only=True,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                mem_limit="128m",
+                memswap_limit="128m",  # Same as mem_limit: no extra swap.
+                nano_cpus=500_000_000,
+                pids_limit=64,
+                user="10001:10001",
+                labels={
+                    "nexis.managed": "true",
+                    "nexis.user_id": str(user.id),
+                    "nexis.module": "general",
+                },
+            )
 
-    started = time.monotonic()
+        except Exception as exc:
+            log.exception("Lab image failed to start")
 
-    try:
-        container = client.containers.run(
-            challenge.image_name,
-            detach=True,
-            network_disabled=True,
-            read_only=True,
-            cap_drop=["ALL"],
-            security_opt=["no-new-privileges:true"],
-            mem_limit="128m",
-            nano_cpus=500_000_000,
-            pids_limit=64,
-            user="10001:10001",
-            labels={
-                "nexis.managed": "true",
-                "nexis.user_id": str(user.id),
-                "nexis.module": "general",
-            },
-        )
+            raise HTTPException(
+                503,
+                "Failed to start approved lab image. "
+                "Run build-demo-lab.ps1 first."
+            ) from exc
 
-    except Exception as exc:
-        log.exception("Lab image failed to start")
-
-        raise HTTPException(
-            503,
-            "Failed to start approved lab image. "
-            "Run build-demo-lab.ps1 first."
-        ) from exc
-
-    provision_seconds = round(
-        time.monotonic() - started,
-        2
-    )
-
-    if provision_seconds > 30:
-        log.warning(
-            "Lab took %.1fs to start (FR1 target: 30s)",
-            provision_seconds
+        provision_seconds = round(
+            time.monotonic() - started,
+            2
         )
 
-    try:
-        session = LabSession(
-            user_id=user.id,
-            challenge_id=challenge.id,
-            container_id=container.id,
-            status="running"
-        )
+        if provision_seconds > 30:
+            log.warning(
+                "Lab took %.1fs to start (FR1 target: 30s)",
+                provision_seconds
+            )
 
-        db.add(session)
-
-        db.add(
-            Event(
+        try:
+            session = LabSession(
                 user_id=user.id,
                 challenge_id=challenge.id,
-                kind="lab_started"
+                container_id=container.id,
+                status="running"
             )
-        )
 
-        db.commit()
-        db.refresh(session)
+            db.add(session)
 
-        return {
-            "session_id": session.id,
-            "status": session.status,
-            "container_id": container.id[:12],
-            "provision_seconds": provision_seconds,
-            "expires_in_minutes": LAB_TTL_MINUTES,
-            "note": (
-                "Isolated offline demonstration container; "
-                "no network service is exposed."
-            ),
-        }
+            db.add(
+                Event(
+                    user_id=user.id,
+                    challenge_id=challenge.id,
+                    kind="lab_started"
+                )
+            )
 
-    except Exception:
-        container.remove(force=True)
-        raise
+            db.commit()
+            db.refresh(session)
+
+            return {
+                "session_id": session.id,
+                "status": session.status,
+                "container_id": container.id[:12],
+                "provision_seconds": provision_seconds,
+                "expires_in_minutes": LAB_TTL_MINUTES,
+                "note": (
+                    "Isolated offline demonstration container; "
+                    "no network service is exposed."
+                ),
+            }
+
+        except Exception:
+            container.remove(force=True)
+            raise
 
 
 @router.get("/mine")

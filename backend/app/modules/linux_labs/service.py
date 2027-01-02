@@ -19,6 +19,10 @@ from app.core.models import Challenge, Event, LabSession
 IMAGE = "nexis-linux-uni02:v0.1"
 TTL_MINUTES = 60
 REAPER_SECONDS = 60
+STUDENT = "10001:10001"
+# The verifier shares the student's group, so it can read the home directory, but has its
+# own uid: a student process can then neither signal nor ptrace it, nor write to its output.
+VERIFIER = "10002:10001"
 log = logging.getLogger("nexis.linux_labs")
 
 
@@ -48,12 +52,13 @@ def create_container(client, user_id: int, challenge_id: int):
     try:
         return client.containers.run(
             IMAGE, command=["sleep", "3900"], detach=True, auto_remove=True,
+            init=True,  # Reaps processes left behind by terminal shells.
             network_disabled=True, read_only=True,
             cap_drop=["ALL"], security_opt=["no-new-privileges:true"],
-            pids_limit=64, mem_limit="256m", nano_cpus=500_000_000,
-            user="10001:10001", working_dir="/home/student",
+            pids_limit=64, mem_limit="256m", memswap_limit="256m", nano_cpus=500_000_000,
+            user=STUDENT, working_dir="/home/student",
             tmpfs={
-                "/home/student": "rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=0700",
+                "/home/student": "rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=0750",
                 "/tmp": "rw,nosuid,nodev,noexec,size=16m,mode=1777",
             },
             labels={
@@ -144,8 +149,10 @@ def snapshot(container) -> dict:
     """Fixed argv, no client-supplied shell or Docker IDs. Limit JSON response size."""
     try:
         result = container.exec_run(
-            ["python3", "-B", "/opt/nexis/lab2_verifier.py", "--snapshot-only"],
-            user="10001:10001", workdir="/", tty=False,
+            # -I ignores PYTHON* variables, user site-packages and the working directory,
+            # so no file the student writes can run inside the verifier.
+            ["python3", "-I", "-B", "/opt/nexis/lab2_verifier.py", "--snapshot-only"],
+            user=VERIFIER, workdir="/", tty=False,
         )
         raw = result.output
         if result.exit_code != 0 or not isinstance(raw, bytes) or len(raw) > 16384:

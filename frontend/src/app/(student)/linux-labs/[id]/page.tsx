@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { LinuxTerminal } from "@/components/linux-terminal";
 import { tokenStore } from "@/lib/api";
 import {
   Badge,
@@ -31,6 +32,12 @@ type LabStart = {
   expires_at: string;
   stages: string[];
   note: string;
+};
+
+type ActiveLab = {
+  session_id: number;
+  challenge_id: number;
+  expires_at: string;
 };
 
 type LabProgress = {
@@ -112,9 +119,8 @@ export default function LinuxLabDetailsPage() {
 
   const storageKey = `nexis.linux.session.${challengeId}`;
 
-  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [savedId, setSavedId] = useState<number | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<CheckResult | null>(null);
   const [stopMessage, setStopMessage] = useState("");
 
@@ -125,12 +131,10 @@ export default function LinuxLabDetailsPage() {
     }
 
     const saved = window.sessionStorage.getItem(storageKey);
-    const savedId = saved ? Number(saved) : null;
+    const id = saved ? Number(saved) : null;
 
-    setSessionId(
-      savedId && Number.isSafeInteger(savedId) && savedId > 0
-        ? savedId
-        : null
+    setSavedId(
+      id && Number.isSafeInteger(id) && id > 0 ? id : null
     );
 
     setSessionLoaded(true);
@@ -148,6 +152,24 @@ export default function LinuxLabDetailsPage() {
     (item) => item.id === challengeId
   );
 
+  // The server knows which lab is running, even if this tab was closed or is a new browser.
+  // The saved id only keeps the result of a finished lab on screen.
+  const active = useQuery({
+    queryKey: ["linux-labs", "active"],
+    queryFn: () =>
+      linuxRequest<ActiveLab | null>("/active"),
+    enabled: validId,
+    refetchOnMount: "always",
+    retry: false,
+  });
+
+  const activeHere =
+    active.data?.challenge_id === challengeId
+      ? active.data
+      : null;
+  const sessionId = activeHere?.session_id ?? savedId;
+  const expiresAt = activeHere?.expires_at ?? null;
+
   const progress = useQuery({
     queryKey: ["linux-labs", "progress", sessionId],
     queryFn: () =>
@@ -156,21 +178,30 @@ export default function LinuxLabDetailsPage() {
     retry: false,
   });
 
+  async function refreshLab() {
+    // Keep showing this lab's result after it stops being the active one.
+    if (sessionId) {
+      window.sessionStorage.setItem(storageKey, String(sessionId));
+      setSavedId(sessionId);
+    }
+    await Promise.all([active.refetch(), progress.refetch()]);
+  }
+
   const startLab = useMutation({
     mutationFn: () =>
       linuxRequest<LabStart>(
         `/start/${challengeId}`,
         "POST"
       ),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       window.sessionStorage.setItem(
         storageKey,
         String(data.session_id)
       );
-      setSessionId(data.session_id);
-      setExpiresAt(data.expires_at);
+      setSavedId(data.session_id);
       setLastCheck(null);
       setStopMessage("");
+      await active.refetch();
     },
   });
 
@@ -182,7 +213,7 @@ export default function LinuxLabDetailsPage() {
       ),
     onSuccess: async (result) => {
       setLastCheck(result);
-      await progress.refetch();
+      await refreshLab();
     },
   });
 
@@ -194,7 +225,7 @@ export default function LinuxLabDetailsPage() {
       ),
     onSuccess: async (data) => {
       setStopMessage(`Lab status: ${data.status}`);
-      await progress.refetch();
+      await refreshLab();
     },
   });
 
@@ -222,6 +253,10 @@ export default function LinuxLabDetailsPage() {
   const status = progress.data?.status ?? "not started";
   const running = status === "running";
   const finished = status === "completed";
+  const canLaunch =
+    sessionLoaded &&
+    active.isSuccess &&
+    (sessionId === null || (progress.isSuccess && !running));
 
   const currentPoints = progress.data?.points_proposed ?? 0;
   const possiblePoints =
@@ -307,13 +342,13 @@ export default function LinuxLabDetailsPage() {
                 </p>
               )}
 
-              {!sessionId && sessionLoaded && (
+              {canLaunch && (
                 <Button
                   busy={startLab.isPending}
                   disabled={isBusy}
                   onClick={() => startLab.mutate()}
                 >
-                  Launch Linux Lab
+                  {sessionId ? "Start Again" : "Launch Linux Lab"}
                 </Button>
               )}
 
@@ -328,6 +363,7 @@ export default function LinuxLabDetailsPage() {
                 </Button>
               )}
 
+              <ErrorText error={active.error} />
               <ErrorText error={startLab.error} />
               <ErrorText error={stopLab.error} />
               <ErrorText error={progress.error} />
@@ -342,17 +378,18 @@ export default function LinuxLabDetailsPage() {
                   The lab session is finished.
                 </Notice>
               )}
-
-              <Notice tone="info">
-                The browser terminal is not connected yet.
-                This pilot supports starting sessions,
-                checking completed filesystem exercises,
-                and viewing progress. Linux commands
-                currently require developer-controlled
-                access to the test container.
-              </Notice>
             </div>
           </Card>
+
+          {sessionId && running && (
+            <Card title="Terminal">
+              <LinuxTerminal
+                key={sessionId}
+                sessionId={sessionId}
+                onClosed={() => void refreshLab()}
+              />
+            </Card>
+          )}
 
           <Card title="Challenge Checkpoints">
             <div className="space-y-4">
