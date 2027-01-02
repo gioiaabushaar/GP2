@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // The first AI mentor reply in a lab can take over 30 seconds (the default limit) on a slow PC.
+    proxyTimeout: 130_000,
     // Every page renders in the browser after login (the token is in localStorage), so the
     // dev-time "instant navigation" check only runs where a segment opts in with `instant`.
     instantInsights: { validationLevel: "manual-warning" },
