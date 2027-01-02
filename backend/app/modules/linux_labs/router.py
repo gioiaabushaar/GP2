@@ -16,6 +16,7 @@ from app.core.security import current_user
 from app.modules.labs.slots import start_slot
 from . import service, terminal
 from .labs import LABS, Lab, lab_for
+from .mentor import MENTORS
 
 router = APIRouter(tags=["Hussam | Linux Labs (Pilot)"])
 router.include_router(terminal.router)
@@ -62,7 +63,7 @@ def catalog(db: Session = Depends(get_db), user: User = Depends(current_user)):
              "points_proposed": c.points, "stages": lab.stages,
              "tasks": {checkpoint.id: checkpoint.task for checkpoint in lab.checkpoints},
              "samples": {checkpoint.id: checkpoint.sample for checkpoint in lab.checkpoints if checkpoint.sample},
-             "practice": list(lab.practice)}
+             "practice": list(lab.practice), "mentor": c.title in MENTORS}
             for c in challenges for lab in (LABS[c.image_name],)]
 
 

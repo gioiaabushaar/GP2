@@ -61,10 +61,12 @@ from app.modules.ai_mentor.vector_store import retrieve_persistent_context
 # GIOIA_SCOPED_KB
 from app.modules.defense.def001 import TITLE as DEF001_TITLE
 from app.modules.defense.def002 import TITLE as DEF002_TITLE
+from app.modules.linux_labs.mentor import MENTORS as LINUX_MENTORS
 
 DEF001_HINTS = ("Start with the authentication timeline.", "Correlate login sessions with process relationships.", "Compare DNS observations with outbound firewall evidence.")
 DEF002_HINTS = ("Identify the affected endpoint using incident evidence.", "Prioritize containment while preserving critical services.", "Verify recovery readiness and backup integrity before restoration.")
 GIOIA_CODES = {DF001_TITLE: "DF-001", DF002_TITLE: "DF-002", DF003_TITLE: "DF-003", ASM001_TITLE: "ASM-001", ASM002_TITLE: "ASM-002", DEF001_TITLE: "DEF-001", DEF002_TITLE: "DEF-002"}
+GIOIA_CODES.update({title: mentor.code for title, mentor in LINUX_MENTORS.items()})
 
 @router.post("/hint")
 async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = Depends(current_user)):
@@ -77,10 +79,12 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
     submissions = db.scalars(select(Submission).where(Submission.user_id == user.id, Submission.challenge_id == c.id)).all()
     events = db.scalars(select(Event).where(Event.user_id == user.id, Event.challenge_id == c.id)).all()
     previous_hints = sum(e.kind == "hint_requested" for e in events)
-    level = choose_level(len(submissions), 0, data.hint_level)
+    # Linux labs have checkpoints instead of flags, so a failed check counts as an attempt.
+    attempts = len(submissions) + sum(e.kind == "linux_checkpoint_fail" for e in events)
+    level = choose_level(attempts, 0, data.hint_level)
     fallback = guidance(level, c.category, c.difficulty, data.question)
     code = GIOIA_CODES.get(c.title, "")
-    # For these seven labs, index only reviewed conceptual material, not full solutions.
+    # For these labs, index only reviewed conceptual material, not full solutions.
     if code:
         context, retrieval_mode = "", "reviewed-challenge-document"
     else:
@@ -100,6 +104,8 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
         answer, mode = DEF001_HINTS[level - 1], "adaptive-defense-curated"
     elif c.title == DEF002_TITLE:
         answer, mode = DEF002_HINTS[level - 1], "adaptive-defense-curated"
+    elif c.title in LINUX_MENTORS:
+        answer, mode = LINUX_MENTORS[c.title].hints[level - 1], "adaptive-linux-curated"
     elif settings.nexis_openai_api_key:
         instruction = (
             f"Student question: {data.question}\n"
@@ -121,8 +127,8 @@ async def hint(data: HintQuestion, db: Session = Depends(get_db), user: User = D
         db.add(Event(user_id=user.id, challenge_id=c.id, kind="hint_requested"))
         db.commit()
     return {"challenge_id": c.id, "hint": answer, "hint_level": level,
-            "max_unlocked_level": unlocked_level(len(submissions), 0),
-            "attempts": len(submissions), "previous_hints": previous_hints,
+            "max_unlocked_level": unlocked_level(attempts, 0),
+            "attempts": attempts, "previous_hints": previous_hints,
             "source": w.source, "mode": mode, "retrieval_mode": retrieval_mode}
 
 @router.get("/reports/{challenge_id}")

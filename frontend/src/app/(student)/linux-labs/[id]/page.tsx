@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LinuxTerminal } from "@/components/linux-terminal";
+import { MentorChat } from "@/components/mentor-chat";
 import { tokenStore } from "@/lib/api";
 import {
   Badge,
@@ -27,6 +28,7 @@ type LinuxChallenge = {
   tasks: Record<string, string>;
   samples: Record<string, string>;
   practice: string[];
+  mentor: boolean;
 };
 
 type LabStart = {
@@ -526,6 +528,10 @@ export default function LinuxLabDetailsPage() {
               </Button>
             </div>
           </Card>
+
+          {challenge.mentor && (
+            <MentorChat challengeId={challengeId} onHint={() => undefined} />
+          )}
 
           <Card title="Scoring Information">
             <p className="text-sm leading-6 text-muted">

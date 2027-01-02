@@ -43,7 +43,7 @@ def _source_documents(writeup: str, challenge_code: str = "") -> list[tuple[str,
     result = [("challenge-writeup", scrub(writeup))]
     if DOCS_DIR.is_dir():
         for doc in sorted(DOCS_DIR.glob("*.md")):
-            if doc.name.startswith(("DF-", "ASM-", "DEF-")) and doc.stem != challenge_code:
+            if doc.name.startswith(("DF-", "ASM-", "DEF-", "UNI-")) and doc.stem != challenge_code:
                 continue
             result.append((f"knowledge-base/{doc.name}", scrub(doc.read_text(encoding="utf-8"))))
     return result
