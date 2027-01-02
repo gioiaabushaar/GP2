@@ -16,7 +16,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import queue
+import socket
 import threading
+import time
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials
@@ -32,6 +35,8 @@ router = APIRouter()
 AUTH_SECONDS = 10
 MAX_INPUT_CHARS = 65_536
 READ_BYTES = 4096
+MAX_PENDING_INPUTS = 16  # Unread messages allowed while the shell is not reading.
+END_SHELLS_SECONDS = 3
 
 # Application close codes, mirrored by the web page.
 CLOSE_REJECTED = 4401
@@ -58,7 +63,7 @@ class _Slot:
 
     def __init__(self):
         self.lock = asyncio.Lock()
-        self.owner: object | None = None
+        self.owner: _Terminal | None = None
         self.users = 0
 
 
@@ -83,38 +88,56 @@ def _authorize(token: str, session_id: int):
         return client, service.fetch_container(client, session)
 
 
-def _end_shells(container) -> None:
+def _end_shells(client, container) -> bool:
+    """Return True once every earlier shell is gone.
+
+    Polled with a deadline instead of waiting on the exec stream: this runs as the
+    student, whose processes could freeze it and hold a server thread forever.
+    """
     try:
-        container.exec_run(END_SHELLS, user=service.STUDENT, workdir="/")
+        exec_id = client.api.exec_create(
+            container.id, END_SHELLS, user=service.STUDENT, workdir="/")["Id"]
+        client.api.exec_start(exec_id, detach=True)
+        deadline = time.monotonic() + END_SHELLS_SECONDS
+        while time.monotonic() < deadline:
+            state = client.api.exec_inspect(exec_id)
+            if not state["Running"]:
+                return state["ExitCode"] == 0
+            time.sleep(0.02)
     except Exception as exc:  # The container is usually already gone.
         log.debug("Terminal cleanup skipped: %s", type(exc).__name__)
+    return False
 
 
 def _open_shell(client, container):
-    """Start the fixed shell; return (exec id, owning object, raw socket)."""
-    _end_shells(container)
+    """Start the fixed shell; return (exec id, stream that owns the socket)."""
     exec_id = client.api.exec_create(
         container.id, SHELL, stdin=True, tty=True, user=service.STUDENT,
         workdir="/home/student", environment={"TERM": "xterm-256color"},
     )["Id"]
     stream = client.api.exec_start(exec_id, tty=True, socket=True)
-    # Linux returns a SocketIO wrapper around the socket; Windows returns the pipe itself.
-    sock = getattr(stream, "_sock", stream)
-    sock.settimeout(None)  # An idle student must not hit the client's request timeout.
-    return exec_id, stream, sock
+    return exec_id, stream
 
 
-class _Output:
-    """Copies shell output to the browser from a blocking reader thread."""
+class _Terminal:
+    """One browser connected to one shell.
 
-    def __init__(self, sock, websocket: WebSocket, name: str):
-        self.sock, self.websocket = sock, websocket
+    Docker's socket is blocking and the student decides when the shell reads or writes, so
+    both directions get their own thread. Nothing here may block the shared thread pool,
+    and close() always releases both threads, whatever is running in the container.
+    """
+
+    def __init__(self, stream, websocket: WebSocket, name: str):
+        self.stream, self.websocket = stream, websocket
+        # Linux returns a SocketIO wrapper around the socket; Windows the pipe itself.
+        self.sock = getattr(stream, "_sock", stream)
+        self.sock.settimeout(None)  # An idle student must not hit the client's timeout.
         self.loop = asyncio.get_running_loop()
         self.ended = asyncio.Event()
-        self.stopped = False
+        self.inputs: queue.Queue[bytes] = queue.Queue(MAX_PENDING_INPUTS)
         self.sending: asyncio.Task | None = None
-        self.thread = threading.Thread(target=self._read, daemon=True, name=name)
-        self.thread.start()
+        for target in (self._read, self._write):
+            threading.Thread(target=target, daemon=True, name=name).start()
 
     def _read(self) -> None:
         buffer = bytearray(READ_BYTES)
@@ -129,19 +152,39 @@ class _Output:
         finally:
             with contextlib.suppress(RuntimeError):  # Event loop already closed at shutdown.
                 self.loop.call_soon_threadsafe(self.ended.set)
+            self._shutdown()  # Before closing: close() alone does not wake a blocked writer.
+            with contextlib.suppress(Exception):
+                # Docker's SDK keeps the HTTP response on the stream; closing it closes both.
+                getattr(self.stream, "_response", self.stream).close()
+
+    def _write(self) -> None:
+        try:
+            while data := self.inputs.get():
+                self.sock.sendall(data)
+        except Exception as exc:
+            log.debug("Terminal input ended: %s", type(exc).__name__)
 
     async def _send(self, data: bytes) -> None:
-        if self.stopped:
-            raise ConnectionError("Browser has left")
+        if self.ended.is_set():
+            raise ConnectionError("Terminal closed")
         self.sending = asyncio.current_task()
         await self.websocket.send_bytes(data)
 
-    async def stop(self) -> None:
-        """Release the thread even if it is waiting on a browser that stopped reading."""
-        self.stopped = True
+    def _shutdown(self) -> None:
+        with contextlib.suppress(Exception):  # Already closed.
+            self.sock.shutdown(socket.SHUT_RDWR)
+
+    def write(self, data: bytes) -> None:
+        if data:  # Empty bytes mean "stop" to the writer thread.
+            self.inputs.put_nowait(data)
+
+    def close(self) -> None:
+        self.ended.set()
         if self.sending:
             self.sending.cancel()
-        await asyncio.to_thread(self.thread.join, 5)
+        self._shutdown()
+        with contextlib.suppress(queue.Full):  # Full: the shutdown above ends the writer.
+            self.inputs.put_nowait(b"")
 
 
 def _parse(raw: str) -> dict:
@@ -153,11 +196,11 @@ def _parse(raw: str) -> dict:
     return message
 
 
-async def _pump_input(websocket: WebSocket, client, exec_id: str, sock) -> None:
+async def _pump_input(websocket: WebSocket, client, exec_id: str, shell: _Terminal) -> None:
     while True:
         message = _parse(await websocket.receive_text())
         if message.get("type") == "input" and isinstance(message.get("data"), str):
-            await asyncio.to_thread(sock.sendall, message["data"].encode("utf-8", "replace"))
+            shell.write(message["data"].encode("utf-8", "replace"))
         elif message.get("type") == "resize":
             cols, rows = message.get("cols"), message.get("rows")
             if type(cols) is int and type(rows) is int and 0 < cols <= 500 and 0 < rows <= 500:
@@ -172,21 +215,17 @@ async def _close(websocket: WebSocket, code: int, reason: str) -> None:
         await websocket.close(code, reason)
 
 
-async def _clean_up(session_id: int, slot: _Slot, me: object, container, stream, output) -> None:
+async def _clean_up(session_id: int, slot: _Slot, shell, client, container) -> None:
     async with slot.lock:
         # A newer terminal already ended our shell; do not touch its processes.
-        if slot.owner is me:
+        if shell is not None and slot.owner is shell:
             slot.owner = None
-            await asyncio.to_thread(_end_shells, container)
+            await asyncio.to_thread(_end_shells, client, container)
+    if shell is not None:
+        shell.close()
     slot.users -= 1
     if slot.users == 0:
         _slots.pop(session_id, None)
-    if stream is not None:
-        if output is not None:  # Ending the shell ends the stream, so this is brief.
-            await output.stop()
-        with contextlib.suppress(Exception):
-            # Docker's SDK keeps the HTTP response on the stream; closing it closes both.
-            getattr(stream, "_response", stream).close()
 
 
 @router.websocket("/{session_id}/terminal")
@@ -205,18 +244,22 @@ async def terminal(websocket: WebSocket, session_id: int):
     except (ValueError, KeyError, asyncio.TimeoutError):
         return await _close(websocket, CLOSE_REJECTED, "Login required")
 
-    me = object()
     slot = _slots.setdefault(session_id, _Slot())
     slot.users += 1
-    stream = output = None
+    shell: _Terminal | None = None
     tasks: list[asyncio.Task] = []
     try:
         async with slot.lock:
-            slot.owner = me
-            exec_id, stream, sock = await asyncio.to_thread(_open_shell, client, container)
-        output = _Output(sock, websocket, f"linux-terminal-{session_id}")
-        tasks = [asyncio.create_task(_pump_input(websocket, client, exec_id, sock)),
-                 asyncio.create_task(output.ended.wait())]
+            clean = await asyncio.to_thread(_end_shells, client, container)
+            if slot.owner is not None:  # Closed here even if its processes refused to end.
+                slot.owner.close()
+                slot.owner = None
+            if not clean:
+                raise RuntimeError("Earlier shells could not be ended")
+            exec_id, stream = await asyncio.to_thread(_open_shell, client, container)
+            shell = slot.owner = _Terminal(stream, websocket, f"linux-terminal-{session_id}")
+        tasks = [asyncio.create_task(_pump_input(websocket, client, exec_id, shell)),
+                 asyncio.create_task(shell.ended.wait())]
         finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in finished:
             task.result()
@@ -225,6 +268,8 @@ async def terminal(websocket: WebSocket, session_id: int):
         pass
     except ValueError:
         await _close(websocket, CLOSE_REJECTED, "Invalid terminal message")
+    except queue.Full:
+        await _close(websocket, CLOSE_UNAVAILABLE, "The running program is not reading input")
     except Exception as exc:
         log.warning("Linux terminal %s failed: %s", session_id, type(exc).__name__)
         await _close(websocket, CLOSE_UNAVAILABLE, "The terminal is unavailable")
@@ -232,7 +277,7 @@ async def terminal(websocket: WebSocket, session_id: int):
         for task in tasks:
             task.cancel()
         # Kept as its own task: a cancelled request must still not leave a shell behind.
-        cleanup = asyncio.create_task(_clean_up(session_id, slot, me, container, stream, output))
+        cleanup = asyncio.create_task(_clean_up(session_id, slot, shell, client, container))
         _cleanups.add(cleanup)
         cleanup.add_done_callback(_cleanups.discard)
         await asyncio.shield(cleanup)

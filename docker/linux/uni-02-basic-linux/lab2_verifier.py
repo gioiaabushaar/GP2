@@ -67,7 +67,9 @@ def collect_snapshot(home):
                     meta = os.fstat(stream.fileno())
                     data = stream.read(MAX_READ_BYTES + 1)
             else:
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                # O_NONBLOCK: if the file is swapped for a FIFO after lstat, open() must
+                # not wait for a writer. fstat below then rejects it.
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                 fd = os.open(path, flags)
                 try:
                     meta = os.fstat(fd)

@@ -3,13 +3,16 @@
 The last test runs the same flow on a real engine; enable it with NEXIS_TEST_REAL_DOCKER=1
 after building nexis-linux-uni02:v0.1.
 """
+import importlib.util
 import os
 import queue
+import stat
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
 
 os.environ["NEXIS_DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.gettempdir(), "nexis_pytest_linux_labs.db").replace("\\", "/")
 os.environ["NEXIS_SECRET_KEY"] = "pytest-only-secret-key-for-linux-lab-tests"
@@ -36,11 +39,19 @@ class FakeShell:
     def __init__(self):
         self.output = queue.Queue()
         self.timeout = "unset"
+        self.stuck = False  # True: a program that never reads its input.
+        self.writing = threading.Event()
+        self.released = threading.Event()
+        self.closed = False
 
     def settimeout(self, value):
         self.timeout = value
 
     def sendall(self, data):
+        if self.stuck:
+            self.writing.set()
+            self.released.wait(30)
+            raise OSError("closed")
         self.output.put(data)
 
     def recv_into(self, buffer):
@@ -48,8 +59,14 @@ class FakeShell:
         buffer[:len(data)] = data
         return len(data)
 
+    def shutdown(self, how):
+        if self.closed:
+            raise OSError("closed")
+        self.released.set()
+        self.output.put(b"")
+
     def close(self):
-        pass
+        self.closed = True  # Like a real socket, this does not wake a blocked sendall.
 
 
 class FakeContainer:
@@ -73,8 +90,6 @@ class FakeContainer:
 
     def exec_run(self, command, **options):
         self.execs.append((command, options))
-        if command == terminal.END_SHELLS:
-            self._end_shells()
 
 
 class FakeDocker:
@@ -83,6 +98,7 @@ class FakeDocker:
         self.containers = self.api = self
         self.gate = None  # Set to a Barrier/Event to hold container creation open.
         self.entered = threading.Event()
+        self.frozen = False  # True: the student suspended the cleanup process.
 
     def run(self, image, **options):
         self.entered.set()
@@ -102,7 +118,14 @@ class FakeDocker:
         self.alive[cid].execs.append((command, options))
         return {"Id": cid}
 
-    def exec_start(self, exec_id, **options):
+    def exec_inspect(self, exec_id):
+        return {"Running": self.frozen, "ExitCode": None if self.frozen else 0}
+
+    def exec_start(self, exec_id, detach=False, **options):
+        if detach:  # END_SHELLS
+            if not self.frozen:
+                self.alive[exec_id]._end_shells()
+            return None
         shell = FakeShell()
         self.alive[exec_id].shells.append(shell)
         return shell
@@ -301,6 +324,81 @@ def test_a_new_terminal_replaces_the_old_one(env):
             assert _close_code(old) == terminal.CLOSE_ENDED
             new.send_json({"type": "input", "data": "still alive"})
             assert new.receive_bytes() == b"still alive"
+
+
+def _terminal_threads():
+    return sum(t.name.startswith("linux-terminal-") for t in threading.enumerate())
+
+
+def _wait_until(condition):
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_program_that_never_reads_cannot_hold_server_threads(env):
+    client, h, fake = env
+    sid = client.post(LINUX, headers=h).json()["session_id"]
+    container = next(iter(fake.alive.values()))
+    for _ in range(3):
+        with _terminal(client, sid) as ws:
+            _auth(ws, h)
+            assert _wait_until(lambda: container.shells)
+            container.shells[0].stuck = True
+            for _ in range(terminal.MAX_PENDING_INPUTS + 5):
+                ws.send_json({"type": "input", "data": "x"})
+            assert _close_code(ws) == terminal.CLOSE_UNAVAILABLE
+    assert _wait_until(lambda: _terminal_threads() == 0)
+
+
+def test_shell_ending_during_a_blocked_write_releases_both_threads(env):
+    client, h, fake = env
+    sid = client.post(LINUX, headers=h).json()["session_id"]
+    container = next(iter(fake.alive.values()))
+    with _terminal(client, sid) as ws:
+        _auth(ws, h)
+        assert _wait_until(lambda: container.shells)
+        shell = container.shells[0]
+        shell.stuck = True
+        ws.send_json({"type": "input", "data": "x"})
+        assert shell.writing.wait(5)
+        shell.output.put(b"")  # The shell exits on its own.
+        assert _close_code(ws) == terminal.CLOSE_ENDED
+    assert _wait_until(lambda: _terminal_threads() == 0)
+
+
+def test_frozen_cleanup_cannot_keep_old_terminals_open(env, monkeypatch):
+    client, h, fake = env
+    monkeypatch.setattr(terminal, "END_SHELLS_SECONDS", 0.1)
+    sid = client.post(LINUX, headers=h).json()["session_id"]
+    container = next(iter(fake.alive.values()))
+    with _terminal(client, sid) as old:
+        _auth(old, h)
+        assert _wait_until(lambda: container.shells)
+        fake.frozen = True
+        with _terminal(client, sid) as new:
+            _auth(new, h)
+            assert _close_code(new) == terminal.CLOSE_UNAVAILABLE
+        assert _close_code(old) == terminal.CLOSE_ENDED
+    assert _wait_until(lambda: _terminal_threads() == 0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="FIFOs are a Linux feature")
+def test_verifier_does_not_wait_on_a_file_swapped_for_a_fifo(tmp_path, monkeypatch):
+    path = Path(__file__).parents[2] / "docker/linux/uni-02-basic-linux/lab2_verifier.py"
+    spec = importlib.util.spec_from_file_location("lab2_verifier", path)
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    lab = tmp_path / "Assignment 2" / "Lab2"
+    lab.mkdir(parents=True)
+    os.mkfifo(lab / "me.txt")
+    real, answers = stat.S_ISREG, iter([True])  # lstat still saw the regular file.
+    monkeypatch.setattr(verifier.stat, "S_ISREG", lambda mode: next(answers, None) or real(mode))
+    results = queue.Queue()
+    threading.Thread(target=lambda: results.put(verifier.collect_snapshot(tmp_path)), daemon=True).start()
+    snapshot = results.get(timeout=5)
+    assert snapshot["files"]["me.txt"]["exists"] is False and snapshot["invalid_paths"]
 
 
 # ---------- real Docker Engine (opt in) ----------
