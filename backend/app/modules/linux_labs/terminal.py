@@ -28,6 +28,7 @@ from app.core.db import SessionLocal
 from app.core.models import Challenge, LabSession
 from app.core.security import current_user
 from . import service
+from .labs import lab_for
 
 log = logging.getLogger("nexis.linux_labs.terminal")
 router = APIRouter()
@@ -80,7 +81,7 @@ def _authorize(token: str, session_id: int):
         if session is None or session.user_id != user.id:
             raise HTTPException(404, "Linux lab session not found")
         challenge = db.get(Challenge, session.challenge_id)
-        if not challenge or challenge.image_name != service.IMAGE or challenge.category != "Linux":
+        if lab_for(challenge) is None:
             raise HTTPException(404, "Linux lab session not found")
         if session.status != "running" or service.expired(session):
             raise HTTPException(409, "This Linux lab is not running")

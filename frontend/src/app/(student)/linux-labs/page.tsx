@@ -19,6 +19,7 @@ import {
 type LinuxChallenge = {
   id: number;
   title: string;
+  description: string;
   difficulty: string;
   points_proposed: number;
   stages: string[];
@@ -174,9 +175,7 @@ export default function LinuxLabsPage() {
 
                 {/* Challenge Description */}
                 <p className="mt-3 text-sm leading-6 text-muted">
-                  Practice Linux file and directory operations,
-                  then verify your work through automatic
-                  checkpoints.
+                  {challenge.description}
                 </p>
 
                 {/* Checkpoint List */}

@@ -20,6 +20,18 @@ def _valid_sha(value: Any) -> bool:
     return isinstance(value, str) and SHA256.fullmatch(value) is not None
 
 
+def blocked(stages: tuple[str, ...], stage: str, snap: dict[str, Any], passed: dict[str, dict]) -> str | None:
+    """Why `stage` cannot be graded yet in a lab whose checkpoints go in order, or None."""
+    if stage not in stages:
+        raise ValueError("Unknown checkpoint")
+    if not isinstance(snap, dict) or snap.get("invalid_paths") or not snap.get("home_exists"):
+        return "Workspace is missing or contains an unsupported path"
+    for earlier in stages[:stages.index(stage)]:
+        if passed.get(earlier, {}).get("pass") is not True:
+            return f"Complete {earlier} before this checkpoint"
+    return None
+
+
 def evaluate(stage: str, snap: dict[str, Any], passed: dict[str, dict]) -> tuple[bool, str, str | None]:
     """Return (passed, explanation, E2 SHA256 if newly accepted).
 
@@ -43,7 +55,7 @@ def evaluate(stage: str, snap: dict[str, Any], passed: dict[str, dict]) -> tuple
             and type(size) is int and 0 < size <= 8192
             and _valid_sha(digest)
         )
-        return bool(valid), "Nonempty regular me.txt verified; personal-content semantics not checked", digest if valid else None
+        return bool(valid), "Nonempty regular me.txt verified; personal-content semantics not checked" if valid else "me.txt is missing or empty in Assignment 2/Lab2", digest if valid else None
 
     if not passed.get("E2", {}).get("pass") or not _valid_sha(prior_digest):
         return False, "Complete E2 before this checkpoint", None

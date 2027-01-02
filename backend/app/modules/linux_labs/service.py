@@ -1,4 +1,4 @@
-"""Container lifecycle and fixed-snapshot collection for UNI-02 local integration.
+"""Container lifecycle and fixed-snapshot collection for the Linux labs.
 
 Security boundary: Docker socket MUST NOT be exposed to students or the web UI.
 This local integration is NOT a hardened multi-tenant code-execution service.
@@ -7,6 +7,7 @@ This local integration is NOT a hardened multi-tenant code-execution service.
 import asyncio
 import json
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -15,14 +16,20 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.models import Challenge, Event, LabSession
+from .labs import LABS, UNI02
 
-IMAGE = "nexis-linux-uni02:v0.1"
+IMAGE = UNI02.image
 TTL_MINUTES = 60
 REAPER_SECONDS = 60
 STUDENT = "10001:10001"
 # The verifier shares the student's group, so it can read the home directory, but has its
 # own uid: a student process can then neither signal nor ptrace it, nor write to its output.
 VERIFIER = "10002:10001"
+# Student scripts are graded under a third uid. They can read the home directory but not
+# write to it, and cannot touch the student's processes or the verifier.
+SCRIPT_RUNNER = "10003:10001"
+SCRIPT_SECONDS = 20  # The runner itself stops a script after 5 seconds.
+SCRIPT_OUTPUT_BYTES = 65_536
 log = logging.getLogger("nexis.linux_labs")
 
 
@@ -47,11 +54,11 @@ def expired(session: LabSession) -> bool:
     return datetime.now(timezone.utc) >= aware(session.started_at) + timedelta(minutes=TTL_MINUTES)
 
 
-def create_container(client, user_id: int, challenge_id: int):
-    """Only uses a fixed, locally built image and hardcoded security settings."""
+def create_container(client, user_id: int, challenge_id: int, image: str):
+    """`image` must come from labs.LABS. Security settings are hardcoded, the same for every lab."""
     try:
         return client.containers.run(
-            IMAGE, command=["sleep", "3900"], detach=True, auto_remove=True,
+            image, command=["sleep", "3900"], detach=True, auto_remove=True,
             init=True,  # Reaps processes left behind by terminal shells.
             network_disabled=True, read_only=True,
             cap_drop=["ALL"], security_opt=["no-new-privileges:true"],
@@ -126,7 +133,7 @@ def cleanup_expired(db, client):
     """Best-effort; retry failures on next cycle, do not mark a live container removed."""
     sessions = db.scalars(
         select(LabSession).join(Challenge, LabSession.challenge_id == Challenge.id)
-        .where(Challenge.image_name == IMAGE, LabSession.status == "running")
+        .where(Challenge.image_name.in_(LABS), LabSession.status == "running")
     ).all()
     changed = 0
     for session in sessions:
@@ -145,13 +152,13 @@ def cleanup_expired(db, client):
     return changed
 
 
-def snapshot(container) -> dict:
+def snapshot(container, verifier: str = UNI02.verifier) -> dict:
     """Fixed argv, no client-supplied shell or Docker IDs. Limit JSON response size."""
     try:
         result = container.exec_run(
             # -I ignores PYTHON* variables, user site-packages and the working directory,
             # so no file the student writes can run inside the verifier.
-            ["python3", "-I", "-B", "/opt/nexis/lab2_verifier.py", "--snapshot-only"],
+            ["python3", "-I", "-B", verifier, "--snapshot-only"],
             user=VERIFIER, workdir="/", tty=False,
         )
         raw = result.output
@@ -162,8 +169,46 @@ def snapshot(container) -> dict:
             raise ValueError("Invalid verifier response")
         return data
     except Exception as exc:
-        log.warning("UNI-02 verifier failed: %s", type(exc).__name__)
+        log.warning("%s failed: %s", verifier, type(exc).__name__)
         raise HTTPException(503, "Linux verifier could not inspect this session") from exc
+
+
+def _kill_quietly(container) -> None:
+    try:
+        container.kill()
+    except Exception as exc:
+        log.warning("Could not stop a container with a stuck script: %s", type(exc).__name__)
+
+
+def run_script(container, case: dict) -> dict:
+    """Run one of the student's scripts on test input and return what it printed.
+
+    The result is the student's own output, so callers must judge it here on the host,
+    against input the student could not know in advance.
+    """
+    # A script can freeze or flood its runner, which has the same uid. Ending the whole
+    # container is the one stop it cannot prevent; an ordinary endless loop never gets here.
+    watchdog = threading.Timer(SCRIPT_SECONDS, _kill_quietly, [container])
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        raw = b""
+        for chunk in container.exec_run(
+            ["python3", "-I", "-B", "/opt/nexis/run_script.py", json.dumps(case)],
+            user=SCRIPT_RUNNER, workdir="/", tty=False, stream=True,
+        ).output:
+            raw += chunk
+            if len(raw) > SCRIPT_OUTPUT_BYTES:
+                raise ValueError("Runner returned oversized output")
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("output"), str):
+            raise ValueError("Invalid runner response")
+        return data
+    except Exception as exc:
+        log.warning("Script run failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Your script could not be run. Check it in the terminal and try again") from exc
+    finally:
+        watchdog.cancel()
 
 
 def reap_once() -> None:

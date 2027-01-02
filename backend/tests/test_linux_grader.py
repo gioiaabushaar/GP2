@@ -34,7 +34,8 @@ def test_out_of_order_rejected():
 
 
 def test_missing_file_and_invalid_paths():
-    assert evaluate("E2", s(me=False), {})[0] is False
+    passed, note, _ = evaluate("E2", s(me=False), {})
+    assert not passed and "missing" in note
     snapshot = s(me=True)
     snapshot["invalid_paths"] = ["/home/student/Assignment 2/Lab2/me.txt"]
     assert evaluate("E2", snapshot, {})[0] is False

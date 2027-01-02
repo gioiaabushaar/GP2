@@ -24,6 +24,9 @@ type LinuxChallenge = {
   difficulty: string;
   points_proposed: number;
   stages: string[];
+  tasks: Record<string, string>;
+  samples: Record<string, string>;
+  practice: string[];
 };
 
 type LabStart = {
@@ -57,14 +60,6 @@ type CheckResult = {
   points_new: number;
   note: string;
   cleanup_pending: boolean;
-};
-
-const stageInstructions: Record<string, string> = {
-  E2: "Create a non-empty me.txt in Assignment 2/Lab2.",
-  E3: "Copy me.txt to mycopy.txt without changing its contents.",
-  E4: "Rename mycopy.txt to newcopy.txt.",
-  E5: "Remove me.txt while keeping newcopy.txt.",
-  E6: "Remove the Lab2 directory to complete the challenge.",
 };
 
 async function linuxRequest<T>(
@@ -391,7 +386,23 @@ export default function LinuxLabDetailsPage() {
             </Card>
           )}
 
+          {challenge.practice.length > 0 && (
+            <Card title="Warm-up (not graded)">
+              <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-muted">
+                {challenge.practice.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           <Card title="Challenge Checkpoints">
+            <p className="mb-4 text-sm leading-6 text-muted">
+              Check each step before you start the next one.
+              Later steps may move or remove the files that
+              earlier checkpoints look for.
+            </p>
+
             <div className="space-y-4">
               {challenge.stages.map((stage, index) => {
                 const passed = completed.includes(stage);
@@ -403,7 +414,7 @@ export default function LinuxLabDetailsPage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/5 text-sm font-bold text-white">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/5 text-sm font-bold text-white">
                           {index + 1}
                         </span>
 
@@ -413,7 +424,7 @@ export default function LinuxLabDetailsPage() {
                           </h3>
 
                           <p className="mt-1 text-sm text-muted">
-                            {stageInstructions[stage] ??
+                            {challenge.tasks[stage] ??
                               "Complete the checkpoint instructions."}
                           </p>
                         </div>
@@ -423,6 +434,12 @@ export default function LinuxLabDetailsPage() {
                         {passed ? "Passed" : "Pending"}
                       </Badge>
                     </div>
+
+                    {challenge.samples[stage] && (
+                      <pre className="mt-4 overflow-x-auto rounded-lg border border-line bg-[#05080f] p-3 text-xs leading-5 text-white">
+                        {challenge.samples[stage]}
+                      </pre>
+                    )}
 
                     <div className="mt-4 flex justify-end">
                       <Button
